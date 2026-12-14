@@ -1,0 +1,88 @@
+# Release Purge. Push a tag that is exactly manifest.json's version (no "v",
+# for example 0.3.0) and this workflow checks, builds, attests and publishes.
+#
+# What each part is for:
+#   - The tag check: Obsidian finds a release by a tag equal to the manifest
+#     version, so a mismatched tag fails here before anything is published.
+#   - npm ci, test, lint, build, then "the build matches the commit": the
+#     attested main.js and styles.css are the ones this source builds.
+#   - attest-build-provenance: anyone can check where a file came from with
+#     `gh attestation verify main.js -R RuanPienaarCode/purge-vault`.
+#   - The release carries main.js, manifest.json and styles.css as separate
+#     files, which is what Obsidian downloads.
+# Permissions: none by default; the one job gets only what it needs.
+name: Release
+
+on:
+  push:
+    tags:
+      - "*"
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write      # create the release and upload its files
+      id-token: write      # sign the build provenance attestation
+      attestations: write  # store the attestation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tag equals manifest.json version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(jq -r .version manifest.json)
+          if [ "$TAG" != "$version" ]; then
+            echo "::error::Tag '$TAG' is not manifest.json's version '$version'. Obsidian needs them equal, with no 'v'."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+
+      - name: The build matches the committed files
+        run: git diff --exit-code -- main.js styles.css
+
+      - name: Attest main.js, manifest.json and styles.css
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            main.js
+            manifest.json
+            styles.css
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$TAG" \
+            --generate-notes \
+            --verify-tag \
+            main.js manifest.json styles.css
