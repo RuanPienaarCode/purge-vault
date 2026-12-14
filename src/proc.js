@@ -1,5 +1,6 @@
 /* What running apps have open on Linux, read straight from /proc: each
-   process's open files (fd/), working folder (cwd) and mapped files (maps).
+   process's open files (fd/), working folder (cwd), mapped files (maps) and
+   the files named on its command line (cmdline).
    Takes fs and path as arguments so tests can point it at a fake /proc.
    Only your own processes are readable, the same as lsof without sudo. */
 
@@ -27,6 +28,11 @@ export async function procOpenFiles({ fs, path, root = '/proc' }) {
         try { add(await fs.promises.readlink(path.join(dir, 'fd', fd)), app); } catch { /* closed meanwhile */ }
       }
     } catch { /* not ours */ }
+    try {
+      // The command line, argument by argument: a program started on a file (node …/app/server.mjs) uses that folder.
+      const cmd = await fs.promises.readFile(path.join(dir, 'cmdline'), 'utf8');
+      for (const arg of cmd.split('\0')) add(arg, app);
+    } catch { /* gone, or not ours */ }
     try {
       const maps = await fs.promises.readFile(path.join(dir, 'maps'), 'utf8');
       const seen = new Set();

@@ -5,18 +5,25 @@
 import { useId } from 'react';
 import path from 'path';
 import { Notice } from 'obsidian';
-import { formatBytes, KIND_LABEL, colorFor, rebuildHint, ago } from '../core.js';
+import { formatBytes, KIND_LABEL, colorFor, rebuildHint, ago, byRepo, regrows, gainSplit, dockerRawNote } from '../core.js';
 import { HOME, PLATFORM, WORDS, tilde, reveal } from '../platform.js';
 import { meterParts, donutGradient } from './model.js';
 import { shareText } from '../drive.js';
 import { Logo } from './Logo.jsx';
 import { Brand, ChartHost, CheckBox, CountUp, Icon, Sky, plural, vars } from './parts.jsx';
-import { DiskChips, LowDisk, TrashNote, ScanNote, History } from './cards.jsx';
+import { DiskChips, LowDisk, TrashNote, ScanNote, History, BlindSpot } from './cards.jsx';
 
 const GROUP_LIMIT = 50;
 const REBUILD = /^(npm|cargo|pip|uv|pod|bower|mvn|composer|\.\/gradlew|flutter|swift) /;
 
 const BADGE = { safe: ['is-safe', 'Safe to clear'], check: ['is-review', 'Review first'], keep: ['is-keep', 'Kept'] };
+/* Groups listed by the repo each worktree belongs to, with a total per repo. */
+const BY_REPO = new Set(['worktrees', 'worktreesBuildOnly', 'worktreesKept']);
+
+/** A small label on a row: "regrows" on caches, "in use" on rows a program runs from. */
+function Tag({ kind, children }) {
+  return <span className={`purge-tag is-${kind}`}>{children}</span>;
+}
 
 function Badge({ label }) {
   const [cls, text] = BADGE[label] || BADGE.check;
@@ -29,16 +36,25 @@ function listText(xs) {
 }
 
 /** A row that is only shown: what it is, why it stays or the command that clears it, and its size. */
-function InfoRow({ node, color }) {
+function InfoRow({ node, color, busy = null }) {
+  const b = node.breaks;
   const copy = () => {
     navigator.clipboard.writeText(node.command).then(() => new Notice('Command copied.'), () => new Notice('Could not copy the command.'));
   };
   return (
     <li className="purge-row purge-row-info">
       <span className="purge-row-label">
-        <span className="purge-row-name"><i className="purge-dot" style={vars({ '--purge-swatch': color })} />{node.name}</span>
+        <span className="purge-row-name"><i className="purge-dot" style={vars({ '--purge-swatch': color })} />{node.name}{busy && <Tag kind="busy">in use</Tag>}</span>
         {node.path && <small className="purge-row-meta">{tilde(node.path)}</small>}
+        {busy && <small className="purge-row-warn">{`In use by ${busy}: a running program was started from here. Quit it before you remove anything.`}</small>}
         {node.note && <small className="purge-row-meta">{node.note}</small>}
+        {b && (b.formulae.length > 0 || b.casks.length > 0 || b.path.length > 0) && (
+          <ul className="purge-breaks" aria-label="What would stop working">
+            {b.formulae.length > 0 && <li><b>Only here:</b> {b.formulae.join(', ')}</li>}
+            {b.casks.length > 0 && <li><b>Casks only here:</b> {b.casks.join(', ')}</li>}
+            {b.path.map(h => <li key={h.entry + h.from}><b>PATH:</b> <code>{h.entry}</code> ({h.from})</li>)}
+          </ul>
+        )}
         {node.command && (
           <span className="purge-cmd">
             <code>{node.command}</code>
@@ -69,6 +85,9 @@ function Item({ view, node, where = false, drill = false, color = null }) {
     if (hint) detail.push(REBUILD.test(hint) ? `${hint} brings it back` : hint);
   }
   if (node.reason) detail.push(node.reason);
+  const docker = dockerRawNote(node);
+  if (docker) detail.push(docker);
+  const again = regrows(node, HOME, PLATFORM);
   if (node.skipped) detail.push('cloud folder, measured only');
   if (node.denied) detail.push(`hidden by ${WORDS.os}`);
   const canDrill = drill && node.isDir && node.children && node.children.length;
@@ -83,7 +102,7 @@ function Item({ view, node, where = false, drill = false, color = null }) {
         onChange={e => view.toggle(node, e.target.checked)}
       />
       <label htmlFor={id} className="purge-row-label">
-        <span className="purge-row-name"><i className="purge-dot" style={vars({ '--purge-swatch': color || colorFor(node.kind, view.dark) })} />{node.name}</span>
+        <span className="purge-row-name"><i className="purge-dot" style={vars({ '--purge-swatch': color || colorFor(node.kind, view.dark) })} />{node.name}{again && <Tag kind="regrows">regrows</Tag>}</span>
         {detail.length > 0 && <small className="purge-row-meta">{detail.join(' · ')}</small>}
         {node.path && !check.ok && <small className="purge-row-locked"><Icon name="lock" />{check.reason}</small>}
         {node.path && check.ok && check.warn && <small className={`purge-row-warn${picked ? ' is-on' : ''}`}>{check.warn}</small>}
@@ -229,6 +248,7 @@ function Selection({ view, found }) {
   // The ring's centre: how much of what was found this selection is.
   const share = found > 0 ? Math.min(100, (size / found) * 100) : null;
   const centre = share == null ? count : share > 0 && share < 1 ? '<1%' : `${Math.round(share)}%`;
+  const gain = gainSplit(view.picked().nodes, HOME, PLATFORM);
   return (
     <section className="purge-card purge-sel purge-d1" aria-labelledby="purge-t-sel">
       <div className={`purge-donut${grad ? ' is-on' : ''}`} style={grad ? vars({ '--purge-donut': grad }) : undefined} aria-hidden="true"><b>{centre}</b></div>
@@ -239,6 +259,12 @@ function Selection({ view, found }) {
           {`${plural(count, 'item')} selected` + (share != null ? `, ${centre} of what was found.` : '.')
             + (free != null ? ` Free space goes from ${formatBytes(free)} to ${formatBytes(free + size)} once ${WORDS.theTrash} is emptied.` : '')}
         </p>
+        {gain.regrows > 0 && (
+          <p className="purge-sel-gain purge-num">
+            <span><b>{formatBytes(gain.lasting)}</b> lasting</span>
+            <span><b>{formatBytes(gain.regrows)}</b> one-off: caches refill, often within hours</span>
+          </p>
+        )}
       </div>
     </section>
   );
@@ -274,9 +300,13 @@ function Detail({ view, g }) {
           <h2 id="purge-t-detail"><i className="purge-sw" />{g.title}<Badge label={g.label} /></h2>
         </div>
         <p className="purge-sub">{g.note}</p>
-        <ul className="purge-rows">
-          {g.items.slice(0, GROUP_LIMIT).map(n => <InfoRow key={n.path || n.name} node={n} color={g.color} />)}
-        </ul>
+        {BY_REPO.has(g.key)
+          ? <RepoGroups items={g.items} render={n => <InfoRow key={n.path || n.name} node={n} color={g.color} busy={view.inUse.get(n.path)} />} />
+          : (
+            <ul className="purge-rows">
+              {g.items.slice(0, GROUP_LIMIT).map(n => <InfoRow key={n.path || n.name} node={n} color={g.color} busy={view.inUse.get(n.path)} />)}
+            </ul>
+          )}
       </section>
     );
   }
@@ -297,15 +327,33 @@ function Detail({ view, g }) {
           Select all
         </label>
       </div>
-      <p className="purge-sub">{g.note}{g.busy ? ` ${g.busy} more left out: an app has them open.` : ''}</p>
-      <ul className="purge-rows">
-        {g.items.slice(0, GROUP_LIMIT).map(n => <Item key={n.path} view={view} node={n} color={g.color} where />)}
-      </ul>
+      <p className="purge-sub">{g.note}{g.busy ? ` ${g.busy} more left out: an app has them open or a running program was started from them.` : ''}</p>
+      {BY_REPO.has(g.key)
+        ? <RepoGroups items={g.items} render={n => <Item key={n.path} view={view} node={n} color={g.color} where />} />
+        : (
+          <ul className="purge-rows">
+            {g.items.slice(0, GROUP_LIMIT).map(n => <Item key={n.path} view={view} node={n} color={g.color} where />)}
+          </ul>
+        )}
       {rest.length > 0 && (
         <p className="purge-more-note">{`…and ${plural(rest.length, 'smaller one')} (${formatBytes(rest.reduce((a, n) => a + n.size, 0))}). Select all ticks them too.`}</p>
       )}
     </section>
   );
+}
+
+/** Worktree rows under one heading per repo, each with its count and total. */
+function RepoGroups({ items, render }) {
+  return byRepo(items).map(r => (
+    <div key={r.repo || 'other'} className="purge-repo">
+      <h3 className="purge-repo-head">
+        <span>{r.name}</span>
+        <small className="purge-row-meta">{`${plural(r.count, 'worktree')}${r.repo ? ` · ${tilde(r.repo)}` : ''}`}</small>
+        <b className="purge-num">{formatBytes(r.size)}</b>
+      </h3>
+      <ul className="purge-rows">{r.items.slice(0, GROUP_LIMIT).map(render)}</ul>
+    </div>
+  ));
 }
 
 function EmptyGroups({ groups: all }) {
@@ -405,6 +453,7 @@ export function Results({ view, narrow = false }) {
         <div className="purge-enter">
           <TrashNote view={view} />
           {denied && <ScanNote view={view} boxed />}
+          <BlindSpot view={view} />
           <DriveCard view={view} />
           <Found view={view} groups={groups} />
           {groups.length > 0 && <Selection view={view} found={found} />}

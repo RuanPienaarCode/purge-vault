@@ -41,6 +41,43 @@ export async function findWorktreeDirs({ fs, path, containers }) {
   return out;
 }
 
+/**
+ * Loose files left in the worktree folders after `git worktree remove`
+ * (changed.txt, lint.log…). containers (a repo's .claude/worktrees): only
+ * files straight inside. nested (~/.t3/worktrees, ~/orca/workspaces, which
+ * keep <repo>/<worktree>): files straight inside, and in each <repo> folder
+ * that is neither a worktree nor a clone. Never anything inside a worktree,
+ * a clone or any other folder, and never a hidden file (.DS_Store, or a
+ * .bak that may hold secrets).
+ * Each row: { name, path, size, isDir: false, kind: 'file', files: 1, mtime, reason }.
+ */
+export async function findStrays({ fs, path, containers = [], nested = [] }) {
+  const out = [];
+  const reason = 'A loose file in a worktrees folder, left behind by git worktree remove.';
+  const looseIn = async dir => {
+    let ents;
+    try { ents = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return []; }
+    const subs = [];
+    for (const e of ents) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { subs.push(full); continue; }
+      if (!e.isFile() || e.name.startsWith('.')) continue;
+      let st;
+      try { st = await fs.promises.lstat(full); } catch { continue; }
+      out.push({ name: e.name, path: full, size: onDisk(st), isDir: false, kind: 'file', files: 1, mtime: st.mtimeMs, reason });
+    }
+    return subs;
+  };
+  const hasGit = async d => { try { await fs.promises.lstat(path.join(d, '.git')); return true; } catch { return false; } };
+  for (const c of containers) await looseIn(c);
+  for (const c of nested) {
+    for (const sub of await looseIn(c)) {
+      if (!(await hasGit(sub))) await looseIn(sub);
+    }
+  }
+  return out;
+}
+
 /** Every `<repo>/.claude/worktrees` folder the scan saw. */
 export function claudeWorktreeFolders(root) {
   const out = [];
@@ -53,6 +90,22 @@ export function claudeWorktreeFolders(root) {
   return out;
 }
 
+/* Rebuilt by a build or written by a tool run: folders anywhere in the path, and log/report files by name. */
+const ARTIFACT_DIRS = new Set(['dist', 'build', 'out', 'coverage', '.next', '.nuxt', '.turbo', '.svelte-kit', 'target', 'node_modules', '.cache', 'storybook-static', '.output']);
+const ARTIFACT_FILES = new Set(['changed.txt', 'flagged.txt']);
+
+/** Is a path from `git status --porcelain` build output or a log, not hand-made work? */
+export function isBuildArtifact(rel) {
+  const parts = String(rel || '').replace(/^"|"$/g, '').split('/').filter(Boolean);
+  if (!parts.length) return false;
+  if (parts.slice(0, -1).some(p => ARTIFACT_DIRS.has(p)) || ARTIFACT_DIRS.has(parts[parts.length - 1])) return true;
+  const name = parts[parts.length - 1];
+  return /\.log$/i.test(name) || ARTIFACT_FILES.has(name);
+}
+
+/** The paths in `git status --porcelain` lines (the new name for a rename). */
+const statusPaths = lines => lines.map(l => l.slice(3)).map(p => (p.includes(' -> ') ? p.split(' -> ').pop() : p));
+
 function firstLine(e) {
   const text = String((e && (e.stderr || e.message)) || e || 'unknown error');
   return text.split('\n').map(s => s.trim()).find(s => s && !/^Command failed/.test(s)) || text.trim();
@@ -64,33 +117,43 @@ function firstLine(e) {
  * HEAD is on a remote branch, or merged into main/master (an ancestor, or
  * squash-merged: `git cherry` finds no new commit). Anything else, a git
  * error included, keeps it, with the reason in plain words.
- * Returns { label: 'safe' | 'keep', reason, repo } where repo is the main
- * repo folder (where `git worktree prune` runs), or null when unknown.
+ * Returns { label: 'safe' | 'keep', reason, repo, soft? } where repo is the
+ * main repo folder (where `git worktree prune` runs), or null when unknown.
+ * soft: kept only because build output and logs changed (dist, *.log,
+ * changed.txt…), with every commit safe elsewhere. Still never 'safe'.
  */
 export async function worktreeVerdict(dir, git, path) {
   let repo = null;
   const keep = reason => ({ label: 'keep', reason, repo });
-  const safe = reason => ({ label: 'safe', reason, repo });
+  const safe = reason => ({ label: 'safe', reason: `Nothing uncommitted; ${reason}`, repo });
   try {
     const common = path.resolve(dir, (await git(['rev-parse', '--git-common-dir'])).trim());
     repo = path.basename(common) === '.git' ? path.dirname(common) : common;
     const lines = (await git(['status', '--porcelain'])).split('\n').filter(Boolean);
-    if (lines.length) {
+    const buildOnly = lines.length > 0 && statusPaths(lines).every(isBuildArtifact);
+    if (lines.length && !buildOnly) {
       const untracked = lines.filter(l => l.startsWith('??')).length;
       const changed = lines.length - untracked;
       if (!changed) return keep(`${plural(untracked, 'untracked file')} that git does not hold anywhere else.`);
       return keep(`${plural(changed, 'change')} not committed${untracked ? `, and ${plural(untracked, 'untracked file')}` : ''}.`);
     }
-    const head = (await git(['rev-parse', 'HEAD'])).trim();
-    const remote = (await git(['branch', '-r', '--contains', head])).split('\n').map(s => s.trim()).filter(s => s && !s.includes(' -> '));
-    if (remote.length) return safe(`Nothing uncommitted; every commit is on the remote branch ${remote[0]}.`);
-    let main = null;
-    for (const b of ['main', 'master']) if (await ok(git(['rev-parse', '--verify', '--quiet', `refs/heads/${b}`]))) { main = b; break; }
-    const detached = !(await ok(git(['symbolic-ref', '-q', 'HEAD'])));
-    if (!main) return keep('Its commits are not on a remote, and the repo has no main or master branch to compare with.');
-    if (await ok(git(['merge-base', '--is-ancestor', head, main]))) return safe(`Nothing uncommitted; merged into ${main}.`);
-    if (!/^\+/m.test(await git(['cherry', main, head]))) return safe(`Nothing uncommitted; squash-merged into ${main} (git cherry finds no commit missing from it).`);
-    return keep(`${detached ? 'Detached HEAD with commits' : 'Has commits'} that are not on a remote and not merged into ${main}.`);
+    // Only build output changed: judge the commits, then keep it either way, softly when they are safe.
+    const verdict = async () => {
+      const head = (await git(['rev-parse', 'HEAD'])).trim();
+      const remote = (await git(['branch', '-r', '--contains', head])).split('\n').map(s => s.trim()).filter(s => s && !s.includes(' -> '));
+      if (remote.length) return safe(`every commit is on the remote branch ${remote[0]}.`);
+      let main = null;
+      for (const b of ['main', 'master']) if (await ok(git(['rev-parse', '--verify', '--quiet', `refs/heads/${b}`]))) { main = b; break; }
+      const detached = !(await ok(git(['symbolic-ref', '-q', 'HEAD'])));
+      if (!main) return keep('Its commits are not on a remote, and the repo has no main or master branch to compare with.');
+      if (await ok(git(['merge-base', '--is-ancestor', head, main]))) return safe(`merged into ${main}.`);
+      if (!/^\+/m.test(await git(['cherry', main, head]))) return safe(`squash-merged into ${main} (git cherry finds no commit missing from it).`);
+      return keep(`${detached ? 'Detached HEAD with commits' : 'Has commits'} that are not on a remote and not merged into ${main}.`);
+    };
+    const v = await verdict();
+    if (!buildOnly || v.label === 'keep') return v;
+    const shown = statusPaths(lines).slice(0, 3).join(', ');
+    return { label: 'keep', soft: true, repo, reason: `Only build output and logs changed (${plural(lines.length, 'file')}: ${shown}${lines.length > 3 ? '…' : ''}); ${v.reason.replace(/^Nothing uncommitted; /, '')}` };
   } catch (e) {
     return keep(`git could not read it: ${firstLine(e)}`);
   }
@@ -180,6 +243,68 @@ export function parseDockerDf(stdout) {
 
 const json = s => { try { return JSON.parse(s); } catch { return null; } };
 
+/** `docker buildx ls --format json` (one builder a line): [{ name, driver, status, nodes }], status from its first node. */
+export function parseBuildxLs(stdout) {
+  const out = [];
+  for (const line of String(stdout || '').split('\n')) {
+    const b = json(line);
+    if (!b || typeof b.Name !== 'string') continue;
+    const nodes = Array.isArray(b.Nodes) ? b.Nodes : [];
+    out.push({ name: b.Name, driver: String(b.Driver || ''), status: String((nodes[0] && nodes[0].Status) || '').toLowerCase(), nodes: nodes.map(n => n && n.Name).filter(Boolean) });
+  }
+  return out;
+}
+
+/** The totals at the end of `docker buildx du`: { reclaimable, total } in bytes, or null. */
+export function parseBuildxDu(stdout) {
+  const s = String(stdout || '');
+  const t = /^Total:\s*(\S+)/m.exec(s), r = /^Reclaimable:\s*(\S+)/m.exec(s);
+  if (!t) return null;
+  return { reclaimable: r ? parseDockerSize(r[1]) : 0, total: parseDockerSize(t[1]) };
+}
+
+/**
+ * `ps -axww -o pid=,comm=` and `ps -axww -o pid=,args=`, joined by pid:
+ * [{ pid, app, line }]. app is the program's file name; line is the full
+ * command line (paths in it may hold spaces, so it is never split).
+ */
+export function parsePs(commOut, argsOut) {
+  const rows = text => {
+    const m = new Map();
+    for (const l of String(text || '').split('\n')) {
+      const x = /^\s*(\d+)\s+(.*?)\s*$/.exec(l);
+      if (x) m.set(Number(x[1]), x[2]);
+    }
+    return m;
+  };
+  const comm = rows(commOut), args = rows(argsOut);
+  const out = [];
+  for (const [pid, line] of args) {
+    const exe = comm.get(pid) || line.split(' ')[0];
+    out.push({ pid, app: exe.split('/').pop(), line });
+  }
+  return out;
+}
+
+/**
+ * Where the shell's PATH points into Intel Homebrew (/usr/local/opt or
+ * /usr/local/Cellar): from Obsidian's own PATH and from shell startup files.
+ * Only the matching path is kept from a file, never the rest of its line.
+ * envPath: a PATH string; files: [{ name, text }]. Returns [{ entry, from }].
+ */
+export function brewPathHints({ envPath = '', files = [] } = {}) {
+  const INTEL = /\/usr\/local\/(?:opt|Cellar)\/[^\s:"'$]+/g;
+  const out = [];
+  for (const e of String(envPath).split(':')) if (/^\/usr\/local\/(opt|Cellar)\//.test(e)) out.push({ entry: e.replace(/\/$/, ''), from: 'PATH' });
+  for (const f of files) {
+    String(f.text || '').split('\n').forEach((line, i) => {
+      if (/^\s*#/.test(line)) return;
+      for (const m of line.match(INTEL) || []) out.push({ entry: m.replace(/\/$/, ''), from: `${f.name} line ${i + 1}` });
+    });
+  }
+  return out;
+}
+
 /** `xcrun simctl list devices -j`: [{ name, udid, runtime, available, dataPath }]. */
 export function parseSimDevices(stdout) {
   const d = json(stdout);
@@ -223,9 +348,11 @@ const INTEL_BREW = ['/usr/local/Cellar', '/usr/local/Homebrew', '/usr/local/Cask
  * go to `kept` instead: they may hold databases.
  * run(cmd, args) resolves to stdout or rejects (missing, failed, timed out);
  * measure(path) resolves to bytes; exists(path) is sync; pins are the
- * toolchains rust-toolchain files in scanned projects ask for.
+ * toolchains rust-toolchain files in scanned projects ask for; list(dir)
+ * resolves to the names in a folder ([] when unreadable); pathHints are
+ * brewPathHints() for the Intel Homebrew row.
  */
-export async function findTools({ run, measure, exists, home, arch, pins = [] }) {
+export async function findTools({ run, measure, exists, home, arch, pins = [], list = async () => [], pathHints = [] }) {
   const tools = [], kept = [];
   const soft = async f => { try { await f(); } catch { /* missing, failing or slow: hidden */ } };
   const size = async p => { try { return (await measure(p)) || 0; } catch { return 0; } };
@@ -233,10 +360,26 @@ export async function findTools({ run, measure, exists, home, arch, pins = [] })
   await soft(async () => {
     const df = parseDockerDf(await run('docker', ['system', 'df', '--format', '{{json .}}']));
     if (!df) return;
-    const lazy = 'Docker\'s disk (Docker.raw) gives the space back to macOS slowly, not all at once.';
+    const lazy = 'Docker\'s disk (Docker.raw) gives the space back to macOS slowly; restart Docker Desktop afterwards to get it back sooner.';
     if (df.images && df.images.reclaimable > 0) tools.push({ name: 'Docker images not used by a container', size: df.images.reclaimable, command: 'docker system prune -a', note: `Also removes stopped containers and unused networks. ${lazy}` });
     if (df.buildCache && df.buildCache.reclaimable > 0) tools.push({ name: 'Docker build cache', size: df.buildCache.reclaimable, command: 'docker builder prune -a', note: `The next docker build downloads and builds again. ${lazy}` });
     if (df.volumes && df.volumes.size > 0) kept.push({ name: 'Docker volumes', size: df.volumes.size, note: `${plural(df.volumes.count, 'volume')}. They may hold databases, and Docker deletes them for good, with no Trash.` });
+  });
+
+  // Builders with their own BuildKit (docker-container, kubernetes, remote) keep a cache docker system df never counts.
+  await soft(async () => {
+    for (const b of parseBuildxLs(await run('docker', ['buildx', 'ls', '--format', 'json']))) {
+      if (!b.driver || b.driver === 'docker') continue; // shares Docker's own build cache, listed above
+      const command = `docker buildx prune --builder ${b.name}`;
+      const why = `Its own BuildKit cache, which docker system df does not count (${b.driver} driver).`;
+      if (b.status !== 'running') {
+        tools.push({ name: `Docker builder ${b.name} cache`, size: null, command, note: `${why} The builder is stopped, so Purge does not start it to measure; its cache sits in the Docker volume buildx_buildkit_${b.nodes[0] || b.name}_state.` });
+        continue;
+      }
+      let du = null;
+      try { du = parseBuildxDu(await run('docker', ['buildx', 'du', '--builder', b.name])); } catch { /* unreadable: hidden */ }
+      if (du && du.total > 0) tools.push({ name: `Docker builder ${b.name} cache`, size: du.total, command, note: `${why} The next build with this builder starts from nothing.` });
+    }
   });
 
   await soft(async () => {
@@ -267,10 +410,18 @@ export async function findTools({ run, measure, exists, home, arch, pins = [] })
     let total = 0;
     for (const p of INTEL_BREW) if (exists(p)) total += await size(p);
     if (!total) return;
+    // What would stop working: formulae and casks only the Intel copy has, and PATH entries into it.
+    const names = async p => { try { return (await list(p)).filter(n => !n.startsWith('.')); } catch { return []; } };
+    const onlyIntel = async kind => { const arm = new Set(await names(`/opt/homebrew/${kind}`)); return (await names(`/usr/local/${kind}`)).filter(n => !arm.has(n)).sort(); };
+    const breaks = { formulae: await onlyIntel('Cellar'), casks: await onlyIntel('Caskroom'), path: pathHints };
+    const warn = [];
+    if (breaks.formulae.length) warn.push(`${breaks.formulae.length} ${breaks.formulae.length === 1 ? 'formula' : 'formulae'} and ${plural(breaks.casks.length, 'cask')} exist only here; reinstall the ones you use with /opt/homebrew/bin/brew first.`);
+    else if (breaks.casks.length) warn.push(`${plural(breaks.casks.length, 'cask')} exist only here.`);
+    if (breaks.path.length) warn.push(`Your PATH points into it (${breaks.path.map(h => h.entry).join(', ')}); those commands fall back to another copy or stop working.`);
     tools.push({
-      name: 'Intel Homebrew in /usr/local', path: '/usr/local/Homebrew', size: total,
+      name: 'Intel Homebrew in /usr/local', path: '/usr/local/Homebrew', size: total, breaks,
       command: 'arch -x86_64 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)" -- --path=/usr/local',
-      note: 'A second, Intel copy of Homebrew; this Mac\'s own lives in /opt/homebrew. See what it holds first with arch -x86_64 /usr/local/bin/brew list. Keep /usr/local/var (its databases) and any program in /usr/local/bin that Homebrew did not install.',
+      note: `A second, Intel copy of Homebrew; this Mac's own lives in /opt/homebrew. ${warn.length ? warn.join(' ') + ' ' : ''}Keep /usr/local/var (its databases) and any program in /usr/local/bin that Homebrew did not install.`,
     });
   });
 
@@ -354,15 +505,17 @@ export async function rustPins({ fs, path, root }) {
 
 /**
  * Everything past the scan tree, each part only for places the scan covered:
- * { worktrees, worktreesKept, transcripts, tools, kept }. Tools and your
+ * { worktrees, worktreesBuildOnly, worktreesKept, leftovers (loose files in
+ * worktree folders), transcripts, tools, kept }. Tools and your
  * data are macOS only. Never throws; a part that fails is left empty.
  * deps: fs, path, run(cmd, args, timeout), measure(path) or null, exists(path),
  * canTrash(path) (worktrees Purge would never move are not asked about),
- * home, platform, sep, arch, root (the scan tree), roots, days.
+ * home, platform, sep, arch, root (the scan tree), roots, days, and for the
+ * Intel Homebrew row list(dir) and pathHints (see findTools).
  */
 export async function collectExtras(d) {
-  const { fs, path, run, measure, exists, canTrash = () => true, home, platform, sep, arch, root, roots, days } = d;
-  const out = { worktrees: [], worktreesKept: [], transcripts: [], tools: [], kept: [] };
+  const { fs, path, run, measure, exists, canTrash = () => true, home, platform, sep, arch, root, roots, days, list, pathHints } = d;
+  const out = { worktrees: [], worktreesBuildOnly: [], worktreesKept: [], leftovers: [], transcripts: [], tools: [], kept: [] };
   const covered = p => inScan(roots, p, platform);
   const sizeOf = async (p, node) => {
     if (node) return node.size;
@@ -370,7 +523,8 @@ export async function collectExtras(d) {
     try { return (await measure(p)) || 0; } catch { return 0; }
   };
   try {
-    const containers = [...worktreeContainers(home, platform).filter(covered), ...claudeWorktreeFolders(root)];
+    const tools = worktreeContainers(home, platform).filter(covered), inRepos = claudeWorktreeFolders(root);
+    const containers = [...tools, ...inRepos];
     for (const dir of await findWorktreeDirs({ fs, path, containers })) {
       if (!canTrash(dir)) continue;
       const v = await worktreeVerdict(dir, args => run('git', ['-C', dir, ...args], 15000), path);
@@ -381,16 +535,17 @@ export async function collectExtras(d) {
         Object.assign(item, { size, reason: v.reason, repo: v.repo });
         out.worktrees.push(item);
       } else {
-        out.worktreesKept.push({ name: path.basename(dir), path: dir, size, note: v.reason });
+        (v.soft ? out.worktreesBuildOnly : out.worktreesKept).push({ name: path.basename(dir), path: dir, size, note: v.reason, repo: v.repo });
       }
     }
+    for (const f of await findStrays({ fs, path, containers: inRepos, nested: tools })) if (canTrash(f.path)) out.leftovers.push(f);
   } catch (e) { console.warn('Purge: could not check git worktrees', e); }
   try {
     if (covered(path.join(home, '.claude', 'projects'))) out.transcripts = await findTranscripts({ fs, path, home, days });
   } catch (e) { console.warn('Purge: could not read Claude Code transcripts', e); }
   if (platform === 'darwin' && covered(home)) {
     try {
-      const t = await findTools({ run, measure: measure || (async () => 0), exists, home, arch, pins: await rustPins({ fs, path, root }) });
+      const t = await findTools({ run, measure: measure || (async () => 0), exists, home, arch, pins: await rustPins({ fs, path, root }), list, pathHints });
       out.tools = t.tools;
       out.kept = [...t.kept, ...await findKept({ fs, path, home, root, measure: measure || (async () => null), exists })];
     } catch (e) { console.warn('Purge: could not ask the developer tools', e); }

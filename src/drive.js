@@ -142,3 +142,43 @@ export function driveMap({ disk, root, groups = [], roots = [], home = '', platf
   const found = safe + review;
   return { total, used, free, scanned: scannedSize, notScanned, safe, review, found, freeAfter: free + found, blocks };
 }
+
+/* ------------------------------------------------- what Purge can't see */
+
+/**
+ * Places macOS hides from apps without Full Disk Access, or that are big and
+ * easy to miss, inside home: [{ name, path }]. The view checks each one
+ * (absent, seen or hidden) and blindSpot() names the hidden ones.
+ */
+export function fdaPlaces(home) {
+  const AS = `${home}/Library/Application Support`;
+  return [
+    { name: 'iPhone backups (MobileSync)', path: `${AS}/MobileSync/Backup` },
+    { name: 'Photos library', path: `${home}/Pictures/Photos Library.photoslibrary` },
+    { name: 'Chrome data', path: `${AS}/Google/Chrome` },
+    { name: 'Brave data', path: `${AS}/BraveSoftware` },
+    { name: 'Microsoft Edge data', path: `${AS}/Microsoft Edge` },
+    { name: 'Discord data', path: `${AS}/discord` },
+    { name: 'iCloud Drive files kept on this Mac (CloudDocs)', path: `${home}/Library/Mobile Documents/com~apple~CloudDocs` },
+  ];
+}
+
+/**
+ * The space a whole-Mac scan could not account for: what the disk reports
+ * used, less everything the scan measured. Only for a whole-machine scan
+ * (a folder scan leaves the rest of the disk out on purpose), and only when
+ * it is at least 1 GB. fda: whether Obsidian has Full Disk Access (false,
+ * true or null when unknown). places: fdaPlaces() rows with a state.
+ * Returns { size, fda, hidden: [names], steps } or null.
+ */
+export function blindSpot({ disk, scanned, machine, fda, places = [] }) {
+  if (!machine || !disk || !(disk.used > 0) || !Number.isFinite(scanned)) return null;
+  const size = disk.used - scanned;
+  if (!(size >= 1024 ** 3)) return null;
+  return {
+    size,
+    fda: fda === true,
+    hidden: places.filter(p => p.state === 'hidden').map(p => p.name),
+    steps: 'Open System Settings, then Privacy & Security, then Full Disk Access. Turn on Obsidian (add it with + if it is not listed), quit and reopen Obsidian, then scan again.',
+  };
+}

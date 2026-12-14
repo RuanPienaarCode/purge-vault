@@ -229,6 +229,8 @@ const CACHE_NAMES = new Set([...CACHE].map(n => n.toLowerCase()));
  */
 /* ~/.claude holds Claude Code's settings and keys; only old session transcripts in it may go (see isTranscript). */
 const CLAUDE = { p: '.claude', why: 'secrets', except: 'transcripts' };
+/* Look like caches, but hold installed programs: uv's tool CLIs and the Node pnpm installed (pnpm env). */
+const tools = list => list.map(p => ({ p, why: 'tools' }));
 
 const RULES = {
   darwin: {
@@ -245,6 +247,7 @@ const RULES = {
         'Library/Application Support/Knowledge', 'Library/Biome', 'Library/Metadata', 'Library/Daemon Containers', 'Library/IdentityServices',
         'Library/Sharing', 'Library/Suggestions', 'Library/Group Containers/group.com.apple.CoreSpeech'].map(p => ({ p, why: 'os' })),
       { p: '.Trash', why: 'trash' }, { p: 'Library/Application Support/obsidian', why: 'obsidian' },
+      ...tools(['.local/share/uv/tools', 'Library/pnpm/nodejs', 'Library/pnpm/bin']),
     ],
     warn: [
       { p: 'Library/Mobile Documents', why: 'cloud' }, { p: 'Library/CloudStorage', why: 'cloud' },
@@ -261,6 +264,7 @@ const RULES = {
       { p: '.config', why: 'secrets', caches: true },
       { p: '.local/share/Trash', why: 'trash' }, { p: '.dbus', why: 'os' }, { p: '.local/share/gnome-shell', why: 'os' },
       { p: '.var/app/md.obsidian.Obsidian', why: 'obsidian' }, { p: 'snap/obsidian', why: 'obsidian' },
+      ...tools(['.local/share/uv/tools', '.local/share/pnpm/nodejs', '.local/share/pnpm/bin']),
     ],
     warn: [{ p: '.local/share', why: 'app' }, { p: '.var/app', why: 'app' }, { p: 'snap', why: 'app' }],
   },
@@ -277,6 +281,7 @@ const RULES = {
       ...['AppData/Local/ConnectedDevicesPlatform', 'AppData/Local/Comms', 'AppData/Local/Microsoft/Credentials', 'AppData/Local/Microsoft/Vault'].map(p => ({ p, why: 'os' })),
       { p: 'AppData/Local/Microsoft', why: 'os', caches: true },
       { p: 'AppData/Local/Programs', why: 'apps' },
+      ...tools(['AppData/Roaming/uv/tools', 'AppData/Local/pnpm/nodejs', 'AppData/Local/pnpm/bin']),
     ],
     warn: [
       { p: 'OneDrive', why: 'cloud' }, { p: 'iCloudDrive', why: 'cloud' }, { p: 'Dropbox', why: 'cloud' },
@@ -291,6 +296,7 @@ const REASON = {
   trash: () => 'That is the Trash itself.',
   apps: () => 'An installed app. Uninstall it in Windows Settings instead.',
   obsidian: () => 'Obsidian keeps its own settings and vault list here.',
+  tools: () => 'Installed programs (uv tools or the Node.js pnpm installed), not a cache. Uninstall them with their own tool.',
 };
 const WARN = {
   cloud: 'Cloud file: removing it here removes it from your other devices too.',
@@ -407,13 +413,14 @@ export const GROUPS = {
   transcripts: { title: 'Old Claude Code transcripts', label: 'safe', color: 'leftovers', note: 'Claude Code session logs in ~/.claude/projects older than the age set in Purge\'s settings (30 days unless you changed it). Each project\'s memory folder is always kept.' },
   worktrees: { title: 'Finished git worktrees', label: 'safe', color: 'worktree', note: 'Worktrees in ~/.t3, ~/orca and your repos\' .claude folders with nothing uncommitted and every commit on a remote or merged into main. After one moves to the Trash, Purge runs git worktree prune in its repo.' },
   build: { title: 'Build output', label: 'check', color: 'build', note: 'Compiled files in your own projects untouched for 30+ days (Rust target, dist, Gradle, Composer vendor). The next build makes them again.' },
-  leftovers: { title: 'Developer leftovers', label: 'check', color: 'leftovers', note: 'Old Claude Code versions, editor state for workspaces not opened in 30+ days, and app logs.' },
+  leftovers: { title: 'Developer leftovers', label: 'check', color: 'leftovers', note: 'Old Claude Code versions, editor state for workspaces not opened in 30+ days, app logs, and loose files (logs, changed.txt…) left in worktree folders after git worktree remove.' },
   vm: { title: 'Virtual machines & simulators', label: 'check', color: 'vm', note: 'Docker disks, simulators, Android emulators and app VMs. Removing one wipes everything inside it: an emulator is reset like a new device, and Docker loses its containers and volumes, so any database kept in Docker is gone for good.' },
   archive: { title: 'Installers & archives', label: 'check', color: 'archive', note: 'Disk images, installers and zips not changed in 30+ days.' },
   oldDownloads: { title: 'Old downloads', label: 'check', color: 'media', note: 'Items in Downloads not changed in 90+ days.' },
   big: { title: 'Large files', label: 'check', color: 'folder', note: 'Single files over 1 GB. Databases and apps\' own folders in your home folder are left out.' },
   oldApps: { title: 'Apps not opened in 6 months', label: 'check', color: 'app', note: 'From the "last opened" date macOS keeps. Quit an app before you remove it.', only: 'darwin' },
   tools: { title: 'Needs a tool', label: 'check', info: true, color: 'tool', note: 'Space only its own tool can give back safely. Each row shows the command to run in Terminal; Purge never runs it.', only: 'darwin' },
+  worktreesBuildOnly: { title: 'Worktrees with only build output changed', label: 'check', info: true, color: 'worktree', note: 'Nothing changed in them but build output and logs (dist, build, *.log, changed.txt…), and every commit is on a remote or merged into main. Still not offered, as they hold uncommitted files: look them over, then discard the changes or remove the worktree yourself.' },
   worktreesKept: { title: 'Worktrees with work in them', label: 'keep', info: true, color: 'worktree', note: 'Each has uncommitted changes, untracked files or commits that are on no remote and not merged into main, or git could not read it. Purge never offers these.' },
   kept: { title: 'Your data', label: 'keep', info: true, color: 'kept', note: 'Games, app data, Docker volumes, databases, photos and iPhone backups. Shown so you know where the space is; remove them in their own apps.', only: 'darwin' },
 };
@@ -518,6 +525,88 @@ export function findSuggestions(root, { now = Date.now(), home = '', platform = 
 export function inScan(roots, p, platform = 'darwin') {
   const c = canon(p, platform);
   return !!c && (roots || []).some(r => { const q = canon(r, platform); return !!q && inside(c, q); });
+}
+
+/**
+ * Worktree rows by the repo they belong to, biggest repo first, biggest
+ * worktree first inside each: [{ repo, name, count, size, items }]. Rows
+ * with no known repo go last, as "Other".
+ */
+export function byRepo(items) {
+  const map = new Map();
+  for (const it of items || []) {
+    const k = it.repo || '';
+    if (!map.has(k)) map.set(k, { repo: it.repo || null, name: it.repo ? it.repo.split(/[\\/]/).filter(Boolean).pop() : 'Other', count: 0, size: 0, items: [] });
+    const g = map.get(k);
+    g.count++; g.size += it.size || 0; g.items.push(it);
+  }
+  const out = [...map.values()];
+  for (const g of out) g.items.sort((a, b) => (b.size || 0) - (a.size || 0));
+  return out.sort((a, b) => (!a.repo - !b.repo) || b.size - a.size);
+}
+
+/**
+ * Does this item refill on its own once cleared? Caches do (npm, pnpm, uv,
+ * apps' caches, ~/.cache, temporary files), often within hours, so clearing
+ * them is a one-off gain. Dependencies of idle projects, transcripts,
+ * installers and the rest stay gone: a lasting gain.
+ */
+export function regrows(node, home = '', platform = 'darwin') {
+  if (!node || !node.path) return false;
+  if (node.kind === 'cache') return true;
+  const p = canon(node.path, platform);
+  if (!p) return false;
+  const at = home ? places(platform, home) : {};
+  const roots = [at.userCaches, at.dotCache, at.temp, home && joinPath(platform, home, '.npm'), ...(at.caches || [])]
+    .filter(Boolean).map(r => canon(r, platform)).filter(Boolean);
+  if (roots.some(r => p !== r && inside(p, r)) || roots.includes(p)) return true;
+  const h = canon(home, platform);
+  const rel = h && inside(p, h) ? p.slice(h.length + 1) : p;
+  return rel.split('/').some(seg => CACHE_NAMES.has(seg.toLowerCase()));
+}
+
+/** What clearing these nodes gains for good, and what refills: { lasting, regrows } in bytes. */
+export function gainSplit(nodes, home = '', platform = 'darwin') {
+  let lasting = 0, again = 0;
+  for (const n of nodes || []) { if (regrows(n, home, platform)) again += n.size || 0; else lasting += n.size || 0; }
+  return { lasting, regrows: again };
+}
+
+/**
+ * Docker Desktop's disk image is sparse: the length Docker reports (its
+ * most) is far bigger than what the disk holds. Purge counts the blocks on
+ * disk; this says so, and how the space really comes back. '' for anything else.
+ */
+export function dockerRawNote(node) {
+  if (!node || node.name !== 'Docker.raw') return '';
+  const shown = node.apparent > node.size ? ` (Docker reports ${formatBytes(node.apparent)}, its most)` : '';
+  return `Takes ${formatBytes(node.size)} on disk${shown}. After a docker prune it shrinks slowly: restart Docker Desktop to give the space back to macOS.`;
+}
+
+/**
+ * For each candidate path, the program running from inside it: a file in it
+ * named on a running command line (`ps` on macOS), e.g. node started on
+ * …/Onlook Studio/mcp-bridge.mjs. procs: [{ pid, app, line }]. Returns
+ * Map path -> "app (pid N)". Only a path followed by "/" or ending the line
+ * counts, so "Onlook" never matches "Onlook Studio".
+ */
+export function commandUsers(paths, procs) {
+  const found = new Map();
+  if (!procs || !procs.length) return found;
+  for (const p of paths || []) {
+    if (!p) continue;
+    for (const pr of procs) {
+      const line = pr.line || '';
+      let i = line.indexOf(p);
+      while (i >= 0) {
+        const next = line[i + p.length];
+        if (next === undefined || next === '/' || next === '\\') { found.set(p, `${pr.app || 'a program'} (pid ${pr.pid})`); break; }
+        i = line.indexOf(p, i + 1);
+      }
+      if (found.has(p)) break;
+    }
+  }
+  return found;
 }
 
 /** Where git worktrees made by t3 and Orca live, inside home. (Repos' own .claude/worktrees are found by the scan.) */

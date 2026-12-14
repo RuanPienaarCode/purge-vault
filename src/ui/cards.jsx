@@ -76,6 +76,34 @@ export function ScanNote({ view, boxed = false }) {
   );
 }
 
+/**
+ * After a whole-Mac scan: the used space the scan could not account for,
+ * what likely hides in it, and how to give Obsidian Full Disk Access.
+ */
+export function BlindSpot({ view }) {
+  const b = view.blind;
+  if (!b) return null;
+  return (
+    <section className="purge-card purge-blind" aria-labelledby="purge-t-blind">
+      <h2 id="purge-t-blind">Can&apos;t see <span className="purge-num">{formatBytes(b.size)}</span></h2>
+      <p className="purge-sub">
+        {`${WORDS.os} reports ${formatBytes(view.disk.used)} used, but this scan could only measure ${formatBytes(view.disk.used - b.size)}. Part of the gap is ${WORDS.os} itself (the system, swap and local Time Machine snapshots) and folders outside your home.`}
+        {b.fda ? ' Obsidian already has Full Disk Access, so no folder in your home was hidden.' : ' The rest is folders macOS hides from Obsidian.'}
+      </p>
+      {!b.fda && (
+        <>
+          {b.hidden.length > 0 && <p className="purge-blind-list"><b>Hidden here:</b> {b.hidden.join(', ')}.</p>}
+          <p className="purge-blind-list"><b>Often hidden:</b> iPhone backups (MobileSync), the Photos library, Chrome, Brave, Edge and Discord data, and iCloud Drive files kept on this Mac (CloudDocs).</p>
+          <div className="purge-blind-do">
+            <p>{b.steps}</p>
+            {PLATFORM === 'darwin' && <button type="button" className="purge-btn purge-btn-sm" onClick={() => openPrivacySettings()}>Open Full Disk Access</button>}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Recently moved to the Trash, each with Restore. */
 export function History({ view }) {
   const h = view.myHistory;

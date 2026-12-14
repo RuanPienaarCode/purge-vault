@@ -348,6 +348,6 @@ test('collectExtras: worktrees in ~/.t3 judged by git, transcripts by age, tools
   assert.deepEqual(blocked.worktrees, [], 'a worktree Purge would never move is not offered');
 
   const narrow = await collectExtras({ ...base, platform: 'darwin', roots: [path.join(home, 'Downloads')], run: (cmd, args) => { asked.push(cmd); return run(cmd, args); } });
-  assert.deepEqual(narrow, { worktrees: [], worktreesKept: [], transcripts: [], tools: [], kept: [] }, 'a Downloads scan looks nowhere else');
+  assert.deepEqual(narrow, { worktrees: [], worktreesBuildOnly: [], worktreesKept: [], leftovers: [], transcripts: [], tools: [], kept: [] }, 'a Downloads scan looks nowhere else');
   assert.deepEqual(asked, [], 'and asks no tool');
 });

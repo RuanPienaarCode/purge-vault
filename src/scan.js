@@ -19,7 +19,9 @@ export class ScanAborted extends Error {
 
 /**
  * Walk `root` and return a size tree:
- *   { name, path, size, kind, isDir, mtime, files, children?, denied?, skipped?, markers? }
+ *   { name, path, size, kind, isDir, mtime, files, children?, denied?, skipped?, markers?, apparent? }
+ * size is what the disk holds (blocks), so a sparse file such as Docker.raw
+ * counts what it really takes; apparent is its length when that is more.
  * `markers` lists project files seen in a folder (package.json, Cargo.toml…),
  * kept even when those small files are folded into "smaller items".
  * Stays on root's disk, never follows symlinks, counts hard links once, keeps
@@ -128,7 +130,9 @@ export function scan(root, opts) {
             const size = onDisk(s);
             stats.files++;
             stats.bytes += size;
-            node._kids.push({ name, path: cp, isDir: false, kind: classify(name, false), size, mtime: s.mtimeMs, files: 1 });
+            const kid = { name, path: cp, isDir: false, kind: classify(name, false), size, mtime: s.mtimeMs, files: 1 };
+            if (s.size > size) kid.apparent = s.size; // sparse (Docker.raw): the length is more than the disk holds
+            node._kids.push(kid);
           });
         }
         node._listed = true;

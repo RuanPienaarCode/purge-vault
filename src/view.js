@@ -15,16 +15,16 @@ import {
   formatBytes, GROUPS, groupsFor, linkParents, removeNode, isUnder,
   topLevelPaths, checkTrashable, findSuggestions,
   inUseBy, colorFor, liveHistory, storableHistory, sameItem,
-  cloudSkips, trashHalt, trashStep, ownHistory, mergeExtras,
+  cloudSkips, trashHalt, trashStep, ownHistory, mergeExtras, commandUsers,
 } from './core.js';
 import { transcriptDays } from './extras.js';
 import { scan, ScanAborted } from './scan.js';
 import { echarts, foundOption, mapData, mapOption, driveOption } from './charts.js';
-import { driveMap } from './drive.js';
+import { driveMap, blindSpot } from './drive.js';
 import {
   PLATFORM, HOME, SEP, WORDS, cloudFolders, diskInfo, measure, keepPaths, loadAppDates,
   openFiles, trashItem, restoreItem, probeTrash, emptyTrash,
-  exists, lstat, realPath, fullRealPath, tilde, loadExtras, pruneWorktrees,
+  exists, lstat, realPath, fullRealPath, tilde, loadExtras, pruneWorktrees, hasFullDiskAccess, blindPlaces,
 } from './platform.js';
 import { App } from './ui/App.jsx';
 import { BROOM_ICON } from './ui/icon.js';
@@ -62,6 +62,8 @@ export class PurgeView extends ItemView {
     this.extras = {};          // what src/extras.js found past the scan tree, by group
     this.inUse = new Map();    // path -> app name, from lsof after a scan
     this.openList = null;      // lsof result behind inUse
+    this.openProcs = null;     // running programs' command lines (ps), also behind inUse
+    this.blind = null;         // what a whole-Mac scan could not account for (drive.js blindSpot)
     this.trashing = false;     // a Trash run is under way
     this.realCache = new Map();
     this.activeGroup = null;   // category shown in the detail card
@@ -217,6 +219,8 @@ export class PurgeView extends ItemView {
       this.selected.clear();
       this.inUse = new Map();
       this.openList = null;
+      this.openProcs = null;
+      this.blind = null;
       this.realCache.clear();
       this.result = null;
       this.extras = {};
@@ -247,6 +251,7 @@ export class PurgeView extends ItemView {
       this.checkInUse(root);
       this.loadAppDates(root);
       this.loadExtras(root, loc.roots);
+      this.loadBlind(root, loc);
     } catch (e) {
       if (!mine()) return; // stopped because a newer scan started: leave that one alone
       this.scanning = null;
@@ -288,13 +293,31 @@ export class PurgeView extends ItemView {
     const open = await openFiles();
     if (this.root !== root || !open.list) return;
     this.openList = open.list;
+    this.openProcs = open.procs || null;
     this.applyInUse();
   }
 
-  /** Mark suggestions an app has open, from the last lsof list (again after app dates add more). */
+  /** On a whole-Mac scan: how much used space the scan could not see, and whether Full Disk Access would show more. */
+  async loadBlind(root, loc) {
+    if (PLATFORM !== 'darwin' || !loc.machine) return;
+    let fda = null, places = [];
+    try { [fda, places] = await Promise.all([hasFullDiskAccess(), blindPlaces()]); } catch { /* shown without the list */ }
+    if (this.root !== root) return;
+    const scanned = (root.children || []).filter(c => c.kind !== 'unscanned').reduce((s, c) => s + c.size, 0);
+    this.blind = blindSpot({ disk: this.disk, scanned, machine: true, fda, places });
+    this.render();
+  }
+
+  /** Paths in use: an app has a file open in it (lsof, /proc) or a running program was started from a file in it (ps). */
+  busyPaths(paths, list, procs) {
+    return new Map([...commandUsers(paths, procs), ...inUseBy(paths, list)]);
+  }
+
+  /** Mark suggestions and shown-only rows that are in use, from the last lsof and ps lists (again after app dates add more). */
   applyInUse() {
     if (!this.openList) return;
-    this.inUse = inUseBy(this.suggestedNodes().map(n => n.path), this.openList);
+    const info = [...this.infoPaths().all];
+    this.inUse = this.busyPaths([...this.suggestedNodes().map(n => n.path), ...info], this.openList, this.openProcs);
     for (const p of this.inUse.keys()) this.selected.delete(p);
     this.render();
   }
@@ -437,7 +460,8 @@ export class PurgeView extends ItemView {
     for (const key of groupsFor(PLATFORM)) {
       const g = GROUPS[key];
       const all = this.suggestions?.[key] || [];
-      const items = all.filter(n => !this.inUse.has(n.path));
+      // Rows that are only shown stay in their list, marked in use; rows Purge would move are left out.
+      const items = g.info ? all : all.filter(n => !this.inUse.has(n.path));
       out.push({ key, ...g, color: colorFor(g.color, this.dark), items, busy: all.length - items.length, info: !!g.info });
     }
     return out;
@@ -571,7 +595,7 @@ export class PurgeView extends ItemView {
         for (const n of items) failed.push({ path: n.path, error: halt });
         return;
       }
-      const busy = open.list ? inUseBy(items.map(n => n.path), open.list) : new Map();
+      const busy = open.list ? this.busyPaths(items.map(n => n.path), open.list, open.procs) : new Map();
       for (const n of items) {
         const step = trashStep(n, { check: c => this.trashCheck(c), busy, stat: lstat });
         if (step.error) {

@@ -11,7 +11,8 @@ import os from 'os';
 import { execFile } from 'child_process';
 import { shell } from 'electron';
 import { parseLsof, parseMdlsDates, canon, checkTrashable } from './core.js';
-import { collectExtras } from './extras.js';
+import { collectExtras, brewPathHints, parsePs } from './extras.js';
+import { fdaPlaces } from './drive.js';
 import { parseTrashInfo, parseRecycleInfo, pickRecord, maybeTrashInfoFor, maybeRecycleInfoFor } from './formats.js';
 import { procOpenFiles } from './proc.js';
 
@@ -154,7 +155,9 @@ export async function loadAppDates(apps) {
 /* -------------------------------------------------------------- in use */
 
 /**
- * What running apps have open: { list: [{ path, app }] }, { failed: true }
+ * What running apps have open: { list: [{ path, app }], procs? } where procs
+ * (macOS, from ps) are running programs' command lines, so a folder a
+ * program was started from counts as in use too; { failed: true }
  * when the check could not finish (then nothing is moved), or
  * { unsupported: true } on Windows, where Windows itself refuses to move a
  * file that is open and says which app has it.
@@ -163,12 +166,29 @@ export function openFiles() {
   if (PLATFORM === 'win32') return Promise.resolve({ unsupported: true });
   if (FLATPAK) return Promise.resolve({ failed: true, reason: 'Obsidian runs as a Flatpak here, so Purge can\'t see which files other apps have open, and moves nothing.' });
   if (PLATFORM === 'linux') return procOpenFiles({ fs, path }).then(list => (list ? { list } : { failed: true }));
+  return Promise.all([lsofList(), psList()]).then(([list, procs]) => {
+    if (!list) return { failed: true };
+    if (!procs) return { failed: true, reason: 'could not list the running programs, so nothing was moved. Try again in a moment.' };
+    return { list, procs };
+  });
+}
+
+/** Running programs and their command lines (macOS): [{ pid, app, line }], or null when ps fails. Read-only. */
+function psList() {
+  return Promise.all([
+    run('ps', ['-axww', '-o', 'pid=,comm='], { timeout: 30000 }),
+    run('ps', ['-axww', '-o', 'pid=,args='], { timeout: 30000 }),
+  ]).then(([comm, args]) => parsePs(comm, args), () => null);
+}
+
+/** lsof's list of open files, or null when it could not finish. */
+function lsofList() {
   return new Promise(resolve => {
     // lsof exits 1 when a few processes can't be read; that list is still whole.
     // A UTF-8 locale makes it print names like "Café" as text, not \xNN bytes.
     execFile('lsof', ['-nP', '-w', '-Fcn'], { maxBuffer: 512 * 1024 * 1024, timeout: 90000, env: { ...process.env, LC_ALL: 'en_US.UTF-8' } }, (err, stdout) => {
-      if (err && (err.killed || err.signal || typeof err.code !== 'number' || err.code > 1 || !stdout)) { resolve({ failed: true }); return; }
-      resolve({ list: parseLsof(stdout) });
+      if (err && (err.killed || err.signal || typeof err.code !== 'number' || err.code > 1 || !stdout)) { resolve(null); return; }
+      resolve(parseLsof(stdout));
     });
   });
 }
@@ -336,14 +356,48 @@ export function pruneWorktrees(repo) {
   return runTool('git', ['-C', repo, 'worktree', 'prune'], 30000);
 }
 
+/* Shell startup files read for PATH entries into Intel Homebrew; only the matching paths are kept. */
+const SHELL_FILES = ['.zshrc', '.zprofile', '.zshenv', '.bash_profile', '.bashrc', '.profile'];
+
+/** Where PATH points into /usr/local/opt or /usr/local/Cellar (macOS): Obsidian's PATH and the shell startup files. */
+async function intelPathHints() {
+  if (PLATFORM !== 'darwin') return [];
+  const files = [];
+  for (const n of SHELL_FILES) {
+    try { files.push({ name: `~/${n}`, text: await fs.promises.readFile(path.join(HOME, n), 'utf8') }); } catch { /* none */ }
+  }
+  return brewPathHints({ envPath: process.env.PATH || '', files });
+}
+
+/**
+ * Does Obsidian have Full Disk Access (macOS)? ~/Library/Safari can only be
+ * listed with it. true, false, or null when that can't be told.
+ */
+export async function hasFullDiskAccess() {
+  if (PLATFORM !== 'darwin') return null;
+  try { await fs.promises.readdir(path.join(HOME, 'Library', 'Safari')); return true; } catch (e) {
+    return e && (e.code === 'EPERM' || e.code === 'EACCES') ? false : null;
+  }
+}
+
+/** fdaPlaces() with what this Mac says of each: 'absent', 'seen' (readable) or 'hidden' (there, but macOS will not list it). */
+export async function blindPlaces() {
+  if (PLATFORM !== 'darwin') return [];
+  return Promise.all(fdaPlaces(HOME).map(async p => {
+    if (!exists(p.path)) return { ...p, state: 'absent' };
+    try { await fs.promises.readdir(p.path); return { ...p, state: 'seen' }; } catch { return { ...p, state: 'hidden' }; }
+  }));
+}
+
 /**
  * What the scan tree can't show (see collectExtras in src/extras.js), with
  * this computer's fs, git, tools and du. Never throws.
  */
-export function loadExtras({ root, roots, days, vaultPaths = [] }) {
+export async function loadExtras({ root, roots, days, vaultPaths = [] }) {
   return collectExtras({
     fs, path, home: HOME, platform: PLATFORM, sep: SEP, arch: os.arch(), root, roots, days,
     run: runTool, measure: measure || null, exists,
+    list: p => fs.promises.readdir(p), pathHints: await intelPathHints().catch(() => []),
     canTrash: p => checkTrashable(p, { home: HOME, vaultPath: vaultPaths, platform: PLATFORM }).ok,
   });
 }
