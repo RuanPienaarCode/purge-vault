@@ -1,0 +1,349 @@
+/* Everything that talks to the operating system, one place per platform:
+   macOS (Finder, lsof, mdls), Windows (Recycle Bin through PowerShell) and
+   Linux (freedesktop Trash, /proc). The view asks this module; it never runs
+   a command itself. Desktop only: Obsidian on phones and tablets has no
+   access to files outside the vault, so Purge is marked isDesktopOnly. */
+
+import { Platform } from 'obsidian';
+import fs from 'fs';
+import path from 'path';
+import os from 'os';
+import { execFile } from 'child_process';
+import { shell } from 'electron';
+import { parseLsof, parseMdlsDates, canon, checkTrashable } from './core.js';
+import { collectExtras } from './extras.js';
+import { parseTrashInfo, parseRecycleInfo, pickRecord, maybeTrashInfoFor, maybeRecycleInfoFor } from './formats.js';
+import { procOpenFiles } from './proc.js';
+
+export const PLATFORM = Platform.isWin ? 'win32' : Platform.isMacOS ? 'darwin' : 'linux';
+export const HOME = os.homedir();
+export const SEP = path.sep;
+
+/** Words that change per platform. */
+export const WORDS = {
+  darwin: { trash: 'Trash', theTrash: 'the Trash', fileManager: 'Finder', machine: 'Whole Mac', root: 'This Mac', hidden: 'macOS, system & hidden data', os: 'macOS' },
+  win32: { trash: 'Recycle Bin', theTrash: 'the Recycle Bin', fileManager: 'File Explorer', machine: 'Whole PC', root: 'This PC', hidden: 'Windows, apps & hidden data', os: 'Windows' },
+  linux: { trash: 'Trash', theTrash: 'the Trash', fileManager: 'your file manager', machine: 'Whole computer', root: 'This computer', hidden: 'System & other data on this disk', os: 'Linux' },
+}[PLATFORM];
+
+export function run(cmd, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { maxBuffer: 64 * 1024 * 1024, timeout: 60000, windowsHide: true, ...opts }, (err, stdout, stderr) => {
+      if (err && !stdout) { err.stderr = stderr; reject(err); } else resolve(stdout);
+    });
+  });
+}
+
+const osa = (lines, args, timeout = 120000) => run('osascript', [...lines.flatMap(l => ['-e', l]), ...args], { timeout });
+
+/** PowerShell with the script fixed and every value passed through the environment, never pasted into the script. */
+function powershell(script, env = {}, timeout = 600000) {
+  return run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout, env: { ...process.env, ...env } });
+}
+
+export function exists(p) { try { fs.lstatSync(p); return true; } catch { return false; } }
+export function lstat(p) { try { return fs.lstatSync(p); } catch { return null; } }
+export function isDir(p) { try { return fs.statSync(p).isDirectory(); } catch { return false; } }
+/** Where a path really is: its folder's links resolved, the item itself not followed. */
+export function realPath(p) { try { return path.join(fs.realpathSync.native(path.dirname(p)), path.basename(p)); } catch { return null; } }
+/** Where a path really is, every link resolved, the item itself too. */
+export function fullRealPath(p) { try { return fs.realpathSync.native(p); } catch { return null; } }
+
+/* Obsidian installed as a Flatpak sees only its own processes in /proc and a
+   private XDG data folder, so open files and the Trash can't be judged. */
+const FLATPAK = PLATFORM === 'linux' && (!!process.env.FLATPAK_ID || exists('/.flatpak-info'));
+export function tilde(p) { return p && p.startsWith(HOME) ? '~' + p.slice(HOME.length) : p || ''; }
+const same = (a, b) => canon(a, PLATFORM) === canon(b, PLATFORM);
+
+/* --------------------------------------------------------------- places */
+
+/** Folders that sync with a cloud: walking them can download files. Measured (or skipped), never opened. */
+export function cloudFolders() {
+  // ~/Dropbox: the older Dropbox app syncs there instead of CloudStorage.
+  if (PLATFORM === 'darwin') return [path.join(HOME, 'Library/Mobile Documents'), path.join(HOME, 'Library/CloudStorage'), path.join(HOME, 'Dropbox')];
+  if (PLATFORM === 'win32') {
+    const env = [process.env.OneDrive, process.env.OneDriveConsumer, process.env.OneDriveCommercial].filter(Boolean);
+    let named = [];
+    try { named = fs.readdirSync(HOME).filter(n => /^OneDrive( - .+)?$|^iCloudDrive$|^Dropbox( \(.+\))?$/.test(n)).map(n => path.join(HOME, n)); } catch { /* none */ }
+    return [...new Set([...env, ...named])];
+  }
+  return [];
+}
+
+/** The scan buttons for this computer. Each { label, roots, hint? }; only folders that exist. */
+export function locations() {
+  const j = (...p) => path.join(HOME, ...p);
+  let list;
+  if (PLATFORM === 'darwin') {
+    list = [
+      { label: WORDS.machine, machine: true, roots: [HOME, '/Applications'], hint: 'Your home folder and Applications, plus what macOS keeps to itself' },
+      { label: 'Home', roots: [HOME] },
+      { label: 'Downloads', roots: [j('Downloads')] },
+      { label: 'Applications', roots: ['/Applications'] },
+      { label: 'Library', roots: [j('Library')], hint: 'App data and caches' },
+      { label: 'Desktop', roots: [j('Desktop')] },
+      { label: 'Documents', roots: [j('Documents')] },
+    ];
+  } else if (PLATFORM === 'win32') {
+    list = [
+      { label: WORDS.machine, machine: true, roots: [HOME], hint: 'Your user folder, plus what Windows and your apps keep on the same drive' },
+      { label: 'Downloads', roots: [j('Downloads')] },
+      { label: 'AppData', roots: [j('AppData')], hint: 'App data, caches and temporary files' },
+      { label: 'Desktop', roots: [j('Desktop')] },
+      { label: 'Documents', roots: [j('Documents')] },
+      { label: 'Videos', roots: [j('Videos')] },
+    ];
+  } else {
+    list = [
+      { label: WORDS.machine, machine: true, roots: [HOME], hint: 'Your home folder, plus everything else on the same disk' },
+      { label: 'Downloads', roots: [j('Downloads')] },
+      { label: 'Caches', roots: [j('.cache')], hint: 'The ~/.cache folder apps rebuild on their own' },
+      { label: 'Desktop', roots: [j('Desktop')] },
+      { label: 'Documents', roots: [j('Documents')] },
+      { label: 'Videos', roots: [j('Videos')] },
+    ];
+  }
+  for (const name of ['Dev', 'Developer', 'Projects', 'Herd', 'Code', 'Sites', 'source', 'repos', 'src']) {
+    const p = j(name);
+    if (isDir(p) && !list.some(l => l.roots.includes(p))) list.push({ label: name, roots: [p], hint: 'Code projects: node_modules and build files', code: true });
+  }
+  return list.filter(l => l.roots.every(isDir));
+}
+
+/** The disk the home folder is on: { total, free, used }. */
+export async function diskInfo() {
+  const where = PLATFORM === 'darwin' ? '/' : PLATFORM === 'win32' ? path.parse(HOME).root : HOME;
+  try {
+    const s = await fs.promises.statfs(where);
+    const total = s.blocks * s.bsize;
+    return { total, free: s.bavail * s.bsize, used: total - s.bavail * s.bsize };
+  } catch (e) {
+    if (PLATFORM === 'win32') throw e;
+    const cols = (await run('df', ['-k', where])).trim().split('\n').pop().split(/\s+/);
+    const total = +cols[1] * 1024, free = +cols[3] * 1024;
+    return { total, free, used: total - free };
+  }
+}
+
+/** Size of a cloud folder without opening its files (`du`), or nothing on Windows, which has no safe way. */
+export const measure = PLATFORM === 'win32' ? null : async p => {
+  const out = await run('du', ['-sk', p], { timeout: 20000 });
+  return parseInt(out, 10) * 1024 || 0;
+};
+
+/** The Claude Code build the `claude` command runs now, so its version folder is never suggested. */
+export function keepPaths() {
+  const keep = new Set();
+  for (const bin of ['.local/bin/claude', '.local/bin/claude.exe']) {
+    try { keep.add(fs.realpathSync(path.join(HOME, bin))); } catch { /* not installed this way */ }
+  }
+  return keep;
+}
+
+/** macOS only: when each app was last opened, from Spotlight. Sets node.lastUsed. */
+export async function loadAppDates(apps) {
+  if (PLATFORM !== 'darwin' || !apps.length) return false;
+  for (let i = 0; i < apps.length; i += 40) {
+    const chunk = apps.slice(i, i + 40);
+    const out = await run('mdls', ['-raw', '-name', 'kMDItemLastUsedDate', ...chunk.map(a => a.path)]);
+    parseMdlsDates(out, chunk.length).forEach((t, j) => { chunk[j].lastUsed = t; });
+  }
+  return true;
+}
+
+/* -------------------------------------------------------------- in use */
+
+/**
+ * What running apps have open: { list: [{ path, app }] }, { failed: true }
+ * when the check could not finish (then nothing is moved), or
+ * { unsupported: true } on Windows, where Windows itself refuses to move a
+ * file that is open and says which app has it.
+ */
+export function openFiles() {
+  if (PLATFORM === 'win32') return Promise.resolve({ unsupported: true });
+  if (FLATPAK) return Promise.resolve({ failed: true, reason: 'Obsidian runs as a Flatpak here, so Purge can\'t see which files other apps have open, and moves nothing.' });
+  if (PLATFORM === 'linux') return procOpenFiles({ fs, path }).then(list => (list ? { list } : { failed: true }));
+  return new Promise(resolve => {
+    // lsof exits 1 when a few processes can't be read; that list is still whole.
+    // A UTF-8 locale makes it print names like "Café" as text, not \xNN bytes.
+    execFile('lsof', ['-nP', '-w', '-Fcn'], { maxBuffer: 512 * 1024 * 1024, timeout: 90000, env: { ...process.env, LC_ALL: 'en_US.UTF-8' } }, (err, stdout) => {
+      if (err && (err.killed || err.signal || typeof err.code !== 'number' || err.code > 1 || !stdout)) { resolve({ failed: true }); return; }
+      resolve({ list: parseLsof(stdout) });
+    });
+  });
+}
+
+/* --------------------------------------------------------------- trash */
+
+function linuxTrashDir() {
+  if (FLATPAK) return path.join(HOME, '.local/share', 'Trash'); // the sandbox's XDG_DATA_HOME is not the desktop's Trash
+  return path.join(process.env.XDG_DATA_HOME || path.join(HOME, '.local/share'), 'Trash');
+}
+
+/** Find where an item just went in the Linux Trash: { trashPath, info } or null. */
+async function locateLinux(p, since) {
+  const dir = linuxTrashDir();
+  let names;
+  const base = path.basename(p);
+  try { names = (await fs.promises.readdir(path.join(dir, 'info'))).filter(n => maybeTrashInfoFor(n, base)); } catch { return null; }
+  const records = await Promise.all(names.map(async n => {
+    try {
+      const r = parseTrashInfo(await fs.promises.readFile(path.join(dir, 'info', n), 'utf8'));
+      return r && { ...r, name: n.slice(0, -'.trashinfo'.length), file: n };
+    } catch { return null; }
+  }));
+  const hit = pickRecord(records, p, since, same);
+  return hit ? { trashPath: path.join(dir, 'files', hit.name), info: path.join(dir, 'info', hit.file) } : null;
+}
+
+/** Find where an item just went in the Windows Recycle Bin: { trashPath ($R…), info ($I…) } or null. */
+async function locateWindows(p, since) {
+  const bin = path.join(path.parse(p).root, '$Recycle.Bin');
+  const base = path.basename(p);
+  let sids;
+  try { sids = await fs.promises.readdir(bin); } catch { return null; }
+  let best = null;
+  for (const sid of sids) {
+    const dir = path.join(bin, sid);
+    let names;
+    try { names = (await fs.promises.readdir(dir)).filter(n => maybeRecycleInfoFor(n, base)); } catch { continue; } // another user's
+    const records = await Promise.all(names.map(async n => {
+      try { const r = parseRecycleInfo(await fs.promises.readFile(path.join(dir, n))); return r && { ...r, dir, name: n }; } catch { return null; }
+    }));
+    const hit = pickRecord(records, p, since, same);
+    if (hit && (!best || hit.deletedAt > best.deletedAt)) best = hit;
+  }
+  return best ? { trashPath: path.join(best.dir, '$R' + best.name.slice(2)), info: path.join(best.dir, best.name) } : null;
+}
+
+/**
+ * Move one item to the Trash or Recycle Bin. Resolves to { trashPath, info }
+ * (either may be null when the landing place can't be found) or throws.
+ * macOS: Finder, so Put Back works. Windows: the Recycle Bin with Windows'
+ * own dialogs on, so Windows asks before deleting anything too big for the
+ * Recycle Bin outright, and says when a file is open. Linux: the desktop's
+ * Trash through Electron, which never deletes outright.
+ */
+export async function trashItem(p) {
+  const since = Date.now();
+  if (PLATFORM === 'darwin') {
+    try {
+      const out = await osa([
+        'on run argv',
+        'tell application "Finder" to set t to (move (POSIX file (item 1 of argv) as alias) to trash)',
+        'return POSIX path of (t as alias)',
+        'end run',
+      ], [p]);
+      return { trashPath: out.trim() || null, info: null };
+    } catch {
+      await shell.trashItem(p);
+      return { trashPath: null, info: null };
+    }
+  }
+  if (PLATFORM === 'win32') {
+    await powershell([
+      'Add-Type -AssemblyName Microsoft.VisualBasic',
+      '$p = $env:PURGE_TARGET',
+      "if (Test-Path -LiteralPath $p -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'AllDialogs', 'SendToRecycleBin') } else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'AllDialogs', 'SendToRecycleBin') }",
+    ].join('; '), { PURGE_TARGET: p }).catch(() => { /* judged by whether it is still there */ });
+    if (exists(p)) throw new Error('Windows did not move all of it (cancelled, or a file inside is open). Anything it did move is in the Recycle Bin.');
+    return (await locateWindows(p, since)) || { trashPath: null, info: null };
+  }
+  await shell.trashItem(p);
+  return (await locateLinux(p, since)) || { trashPath: null, info: null };
+}
+
+/** Is a Trash copy still there? 'unknown' when the system will not say (no access to the Trash). */
+export function probeTrash(p) {
+  try { fs.lstatSync(p.replace(/[\\/]$/, '')); return 'present'; } catch (e) { return e && e.code === 'ENOENT' ? 'missing' : 'unknown'; }
+}
+
+/** Move a trashed item back to entry.path. The caller has checked nothing is in the way. */
+export async function restoreItem(entry, from) {
+  const dir = path.dirname(entry.path);
+  if (!isDir(dir)) await fs.promises.mkdir(dir, { recursive: true });
+  try {
+    await fs.promises.rename(from, entry.path);
+  } catch (err) {
+    if (PLATFORM !== 'darwin') throw err;
+    // No direct access to ~/.Trash: let Finder move it back, then fix the name.
+    const out = await osa([
+      'on run argv',
+      'tell application "Finder" to set t to (move (POSIX file (item 1 of argv) as alias) to (POSIX file (item 2 of argv) as alias))',
+      'return POSIX path of (t as alias)',
+      'end run',
+    ], [from, dir]);
+    const landed = out.trim().replace(/\/$/, '');
+    if (landed && landed !== entry.path && !exists(entry.path)) await fs.promises.rename(landed, entry.path);
+  }
+  // The record beside it (Linux .trashinfo, Windows $I) would otherwise show a ghost in the Trash.
+  if (entry.info) await fs.promises.rm(entry.info, { force: true }).catch(() => {});
+}
+
+/** Open the Trash or Recycle Bin in the file manager. */
+export async function openTrash() {
+  if (PLATFORM === 'darwin') return run('open', [path.join(HOME, '.Trash')]);
+  if (PLATFORM === 'win32') return run('explorer.exe', ['shell:RecycleBinFolder']).catch(() => {}); // explorer exits 1 even when it opens
+  try { await run('gio', ['open', 'trash:///']); } catch {
+    const err = await shell.openPath(path.join(linuxTrashDir(), 'files'));
+    if (err) throw new Error(err);
+  }
+}
+
+/** Empty the whole Trash or Recycle Bin, for good. */
+export async function emptyTrash() {
+  if (PLATFORM === 'darwin') return osa(['tell application "Finder" to empty trash'], [], 600000);
+  if (PLATFORM === 'win32') return powershell('Clear-RecycleBin -Force -ErrorAction Stop');
+  try { await run('gio', ['trash', '--empty'], { timeout: 600000 }); return; } catch (e) { if (FLATPAK) throw e; /* no gio: do what file managers do */ }
+  const dir = linuxTrashDir();
+  for (const sub of ['files', 'info']) {
+    let names = [];
+    try { names = await fs.promises.readdir(path.join(dir, sub)); } catch { continue; }
+    for (const n of names) await fs.promises.rm(path.join(dir, sub, n), { recursive: true, force: true });
+  }
+  await fs.promises.rm(path.join(dir, 'directorysizes'), { force: true });
+}
+
+/** Show an item in Finder / File Explorer / the file manager. */
+export function reveal(p) { shell.showItemInFolder(p); }
+
+/** macOS only: the Full Disk Access pane, so Purge can see more. */
+export function openPrivacySettings() {
+  if (PLATFORM === 'darwin') shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles');
+}
+
+/* --------------------------------------------------- 0.2.3: past the scan */
+
+/* Obsidian opened from the Dock gets a short PATH; the tools live in these too. */
+const TOOL_PATH = PLATFORM === 'win32' ? process.env.PATH
+  : [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin', path.join(HOME, '.cargo', 'bin'), '/usr/bin', '/bin'].filter(Boolean).join(':');
+
+/**
+ * Run a tool with an argument list (never a shell string). Resolves to
+ * stdout, rejects on any non-zero exit, a missing tool or the timeout. Git
+ * takes no optional locks, so asking it never blocks your own git.
+ */
+export function runTool(cmd, args, timeout = 20000) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { maxBuffer: 16 * 1024 * 1024, timeout, windowsHide: true, env: { ...process.env, PATH: TOOL_PATH, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
+      if (err) { err.stderr = stderr; reject(err); } else resolve(stdout);
+    });
+  });
+}
+
+/** After a worktree went to the Trash: let its repo forget it. Never --force. */
+export function pruneWorktrees(repo) {
+  return runTool('git', ['-C', repo, 'worktree', 'prune'], 30000);
+}
+
+/**
+ * What the scan tree can't show (see collectExtras in src/extras.js), with
+ * this computer's fs, git, tools and du. Never throws.
+ */
+export function loadExtras({ root, roots, days, vaultPaths = [] }) {
+  return collectExtras({
+    fs, path, home: HOME, platform: PLATFORM, sep: SEP, arch: os.arch(), root, roots, days,
+    run: runTool, measure: measure || null, exists,
+    canTrash: p => checkTrashable(p, { home: HOME, vaultPath: vaultPaths, platform: PLATFORM }).ok,
+  });
+}

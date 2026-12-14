@@ -1,0 +1,506 @@
+/* Purge. Source for the root styles.css (built by esbuild.config.mjs, which
+   inlines the display font). Night-sky panels, big soft cards, pill buttons.
+   Page, card, text and line colours come from the Obsidian theme; the navy
+   panels, blue and category colours are fixed so Purge looks like itself in
+   any theme. The view adds .is-dark when Obsidian's body has .theme-dark.
+   Motion: transform and opacity only, all of it off under reduced motion. */
+
+/*! Poppins SemiBold, latin subset: SIL Open Font License 1.1,
+   Copyright 2020 The Poppins Project Authors (github.com/itfoundry/Poppins).
+   Full licence text: THIRD-PARTY-NOTICES.md in Purge's repository. */
+@font-face {
+  font-family: 'Purge Display';
+  font-style: normal;
+  font-weight: 600;
+  font-display: block; /* inlined, so no wait: avoids a flash of the fallback font on the splash */
+  src: url('../node_modules/@fontsource/poppins/files/poppins-latin-600-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+.purge, .purge-modal {
+  /* theme-derived */
+  --p-bg: var(--background-secondary, #f6f6f6);
+  --p-surface: var(--background-primary, #ffffff);
+  --p-line: var(--background-modifier-border, #e0e0e0);
+  --p-text: var(--text-normal, #222222);
+  --p-muted: var(--text-muted, #5c5c5c);
+  --p-bar: var(--background-modifier-border, #e0e0e0);
+  /* fixed brand */
+  --p-navy: #1d3b64; --p-ink: #0f1b2d; --p-hero: #0f2742; --p-hero-edge: #0b1d31; --p-hero-glow: #17406b;
+  --p-blue: #0077c0; --p-blue-text: #0069ab; --p-sky: #7ab3d4; --p-on-blue: #ffffff;
+  --p-heading: #1d3b64;
+  --p-danger: #c62828; --p-warn: #b45309;
+  --p-safe: #0b6b4f; --p-safe-bg: #e3f4ec; --p-review: #38506d; --p-review-bg: #e9eef5; --p-keep: #5b21b6; --p-keep-bg: #efe9fb;
+  --p-shadow: 0 12px 40px rgba(0, 0, 0, .06); --p-shadow-dock: 0 20px 40px rgba(0, 0, 0, .28);
+  /* category colours: mirror PALETTE in src/core.js */
+  --c-cache: #0e7a5f; --c-deps: #b45309; --c-build: #1d3b64; --c-vm: #be185d; --c-archive: #c2410c; --c-folder: #0077c0;
+  --c-worktree: #0369a1; --c-tool: #475569; --c-kept: #7c3aed;
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --p-display: 'Purge Display', var(--font-interface, ui-sans-serif), system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --p-font: var(--font-interface, ui-sans-serif), system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color-scheme: light;
+}
+.purge.is-dark, .purge-modal.is-dark {
+  --p-bg: var(--background-primary, #1e1e1e);
+  --p-surface: var(--background-secondary, #262626);
+  --p-heading: var(--text-normal, #dadada); --p-blue-text: #5bb5ee;
+  --p-danger: #f28b82; --p-warn: #f0b45f;
+  --p-safe: #8fe0c0; --p-safe-bg: #12382c; --p-review: #c5d3e6; --p-review-bg: #2b3340; --p-keep: #d8ccfa; --p-keep-bg: #2e2540;
+  --p-shadow: 0 12px 40px rgba(0, 0, 0, .35);
+  --c-cache: #5fd0aa; --c-deps: #f0b45f; --c-build: #a9bddb; --c-vm: #f48fb8; --c-archive: #f59e6b; --c-folder: #4aa8e0;
+  --c-worktree: #7dd3fc; --c-tool: #cbd5e1; --c-kept: #c4b5fd;
+  color-scheme: dark;
+}
+
+/* ------------------------------------------------------------- the pane */
+
+.workspace-leaf-content[data-type="purge-view"] > .view-content.purge {
+  padding: 0; background: var(--p-bg); color: var(--p-text);
+  font: 400 15px/1.5 var(--p-font); position: relative;
+}
+.purge *, .purge-modal * { box-sizing: border-box; }
+.purge-app { min-height: 100%; display: flex; flex-direction: column; }
+.purge-screen { flex: 1 0 auto; display: flex; flex-direction: column; }
+:where(.purge) :where(h1, h2, h3, p), :where(.purge-modal) :where(h3, p) { margin: 0; }
+.purge h1, .purge h2, .purge h3, .purge-modal h3 { font-family: var(--p-display); font-weight: 600; line-height: 1.15; color: var(--p-heading); letter-spacing: -.005em; }
+.purge-num { font-variant-numeric: tabular-nums; }
+.purge-sub { color: var(--p-muted); font-size: 14px; margin-top: 4px; display: block; }
+.purge-wrap { width: 100%; max-width: 860px; margin: 0 auto; padding: 0 16px; }
+.purge-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.purge-icon svg { width: 18px; height: 18px; }
+
+/* --------------------------------------------------------------- buttons */
+/* Reset Obsidian's own button look so ours match in every theme. */
+.purge button, .purge-modal button {
+  font: inherit; cursor: pointer; height: auto; box-shadow: none; margin: 0;
+}
+.purge .purge-btn, .purge-modal .purge-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap;
+  border-radius: 999px; border: 1px solid var(--p-line); background: var(--p-surface); color: var(--p-text);
+  padding: 12px 22px; min-height: 44px; font-weight: 600; line-height: 1;
+  transition: transform 150ms var(--ease), box-shadow 150ms var(--ease), background-color 150ms var(--ease);
+}
+.purge .purge-btn:hover:not(:disabled), .purge-modal .purge-btn:hover:not(:disabled) { transform: translateY(-1px); background: var(--p-surface); }
+.purge .purge-btn:disabled, .purge-modal .purge-btn:disabled { opacity: .5; cursor: not-allowed; transform: none; box-shadow: none; }
+.purge .purge-btn-sm { min-height: 36px; padding: 8px 16px; font-size: 14px; }
+.purge .purge-btn-sm .purge-icon svg { width: 16px; height: 16px; }
+.purge .purge-btn-icon { padding: 8px 10px; }
+.purge .purge-btn-blue, .purge-modal .purge-btn-blue { background: var(--p-blue); border-color: var(--p-blue); color: var(--p-on-blue); box-shadow: 0 12px 30px rgba(0, 119, 192, .35); }
+.purge .purge-btn-blue:hover:not(:disabled), .purge-modal .purge-btn-blue:hover:not(:disabled) { background: var(--p-blue); }
+.purge .purge-btn-glass { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .22); color: #fff; }
+.purge .purge-btn-glass:hover:not(:disabled) { background: rgba(255, 255, 255, .18); }
+.purge-modal .purge-btn-danger { background: var(--p-danger); border-color: transparent; color: #fff; }
+.purge-modal.is-dark .purge-btn-danger { color: #2a0b08; }
+.purge button.purge-link {
+  border: 0; background: none; padding: 6px 4px; min-height: 32px; color: var(--p-muted);
+  text-decoration: underline; font-size: 13px; font-weight: 500;
+}
+.purge button.purge-link:hover { color: var(--p-text); }
+.purge :focus-visible, .purge-modal :focus-visible { outline: 3px solid var(--p-blue); outline-offset: 2px; }
+.purge-panel :focus-visible, .purge-dock :focus-visible, .purge-sel :focus-visible { outline-color: #fff; }
+/* Headings and notes take focus only so keyboard and screen-reader users land on them: no ring. */
+.purge [tabindex="-1"]:focus { outline: none; }
+/* Read by screen readers, not shown. */
+.purge .purge-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+.purge input[type=checkbox], .purge-modal input[type=checkbox] {
+  width: 20px; height: 20px; margin: 0; flex: none; cursor: pointer; accent-color: var(--p-blue);
+  --checkbox-color: var(--p-blue); --checkbox-color-hover: var(--p-blue); --checkbox-marker-color: #ffffff;
+  --checkbox-border-color: var(--p-muted); --checkbox-border-color-hover: var(--p-text);
+}
+.purge input[type=checkbox]:disabled { cursor: not-allowed; }
+.purge input[type=checkbox].is-hidden { visibility: hidden; }
+
+.purge-badge { border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 600; line-height: 1.3; white-space: nowrap; font-family: var(--p-font); }
+.purge-badge.is-safe { background: var(--p-safe-bg); color: var(--p-safe); }
+.purge-badge.is-review { background: var(--p-review-bg); color: var(--p-review); }
+.purge-badge.is-keep { background: var(--p-keep-bg); color: var(--p-keep); }
+.purge-kicker { font-size: 13px; font-weight: 600; letter-spacing: .02em; color: var(--p-sky); }
+.purge-sw { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; background: var(--cat, var(--p-muted)); }
+
+/* ---------------------------------------------- dark panels: glow + sparks */
+
+.purge-panel {
+  position: relative; overflow: hidden; color: #fff;
+  background: radial-gradient(120% 90% at 18% 0%, var(--p-hero-glow) 0%, var(--p-hero) 46%, var(--p-hero-edge) 100%);
+}
+.purge .purge-panel h1 { color: #fff; }
+.purge-aurora, .purge-sparks { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.purge-aurora i { position: absolute; border-radius: 50%; will-change: transform; }
+.purge-aurora-a { width: 420px; height: 420px; left: -140px; top: -180px; background: radial-gradient(closest-side, rgba(0, 119, 192, .75), transparent); animation: purge-aur-a 20s ease-in-out infinite alternate; }
+.purge-aurora-b { width: 360px; height: 360px; right: -120px; bottom: -160px; background: radial-gradient(closest-side, rgba(122, 179, 212, .42), transparent); animation: purge-aur-b 26s ease-in-out infinite alternate; }
+.purge-sparks i { position: absolute; bottom: -4px; width: 3px; height: 3px; border-radius: 50%; background: #fff; opacity: 0; animation: purge-spark 7s linear infinite; }
+.purge-sparks i:nth-child(1) { left: 8%; }
+.purge-sparks i:nth-child(2) { left: 22%; animation-delay: -2.5s; animation-duration: 8s; }
+.purge-sparks i:nth-child(3) { left: 39%; animation-delay: -4.5s; }
+.purge-sparks i:nth-child(4) { left: 57%; animation-delay: -1.2s; animation-duration: 9s; }
+.purge-sparks i:nth-child(5) { left: 73%; animation-delay: -5.5s; }
+.purge-sparks i:nth-child(6) { left: 90%; animation-delay: -3.2s; animation-duration: 8s; }
+
+@keyframes purge-aur-a { from { transform: translate(0, 0) rotate(-4deg); } to { transform: translate(70px, 40px) rotate(5deg); } }
+@keyframes purge-aur-b { from { transform: translate(0, 0) rotate(3deg); } to { transform: translate(-60px, -44px) rotate(-5deg); } }
+@keyframes purge-spark { 0% { opacity: 0; transform: translateY(0); } 12% { opacity: .8; } 60% { opacity: .25; } 100% { opacity: 0; transform: translateY(-340px); } }
+@keyframes purge-in { from { opacity: 0; transform: translateY(40px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes purge-fade-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+@keyframes purge-orbit { to { transform: rotate(360deg); } }
+@keyframes purge-twinkle { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+@keyframes purge-bar { 0%, 100% { transform: scaleY(.3); opacity: .5; } 40% { transform: scaleY(1); opacity: 1; } }
+@keyframes purge-grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes purge-flash { from { box-shadow: 0 0 0 3px var(--cat, var(--p-blue)), var(--p-shadow); } to { box-shadow: 0 0 0 3px transparent, var(--p-shadow); } }
+
+/* Staggered entrances: .purge-fade / .purge-enter children, delay by .purge-dN. */
+.purge-fade > *, .purge-fade-self { animation: purge-fade-in 550ms var(--ease) both; }
+.purge-enter > * { animation: purge-in 750ms var(--ease) both; }
+.purge .purge-d0 { animation-delay: 0ms; } .purge .purge-d1 { animation-delay: 90ms; } .purge .purge-d2 { animation-delay: 180ms; }
+.purge .purge-d3 { animation-delay: 270ms; } .purge .purge-d4 { animation-delay: 360ms; } .purge .purge-d5 { animation-delay: 450ms; }
+
+/* ------------------------------------------------------- the broom mark */
+
+.purge-logo { display: block; flex: none; }
+.purge-logo-xl { width: 210px; } .purge-logo-lg { width: 150px; } .purge-logo-md { width: 112px; } .purge-logo-sm { width: 30px; }
+.purge-logo-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.purge-orb-line { fill: none; stroke: rgba(255, 255, 255, .22); stroke-width: 1.2; stroke-dasharray: 2 5; }
+.purge-orb-disc { fill: rgba(255, 255, 255, .06); }
+.purge-orb-ring { transform-box: view-box; transform-origin: 80px 80px; animation: purge-orbit 24s linear infinite; }
+.purge-orb-dot { fill: var(--p-sky); }
+.purge-star { fill: #fff; animation: purge-twinkle 3s ease-in-out infinite; }
+.purge-star-2 { animation-delay: -1s; } .purge-star-3 { animation-delay: -2s; }
+/* One 1.6s sweep, told like a cartoon: a small pull back (anticipation), the
+   push toward the dust with the bristles dragging behind and the stick bowing
+   forward like a swung rod, a stop where the bristles snap past centre and the
+   dust flies off (follow-through), then a lifted return. Each part keys only
+   on its own turning points with ease-in-out between them, so no part ever
+   changes speed abruptly; negative delays place each part on the shared beat.
+   Signs: a negative sweep angle moves the bristles right, toward the dust;
+   a positive head or tuft angle swings the tips left. */
+.purge-broom { transform-box: view-box; animation: purge-lift 1.6s ease-in-out infinite; }
+.purge-broom-sweep { transform-box: view-box; transform-origin: 72px 30px; animation: purge-sweep 1.6s infinite; }
+.purge-broom-stick, .purge-broom-grip { fill: none; stroke-width: 8; stroke-linecap: round; animation: purge-bend 1.6s -1.07s infinite; }
+.purge-broom-stick { stroke: #e7eef6; }
+.purge-broom-grip { stroke: var(--p-sky); stroke-dasharray: 10 200; }
+.purge-broom-band { fill: #38a0e6; }
+/* The head drags behind the push and snaps forward at the stop; each tuft
+   does the same a beat later and by its own amount (outer tufts flex most). */
+.purge-broom-head { animation: purge-head 1.6s -.83s infinite; }
+.purge-tuft { --bend: 4deg; animation: purge-tuft 1.6s infinite; }
+.purge-tuft-0 { --bend: 6deg; animation-delay: -.72s; }
+.purge-tuft-1 { --bend: 7deg; animation-delay: -.69s; }
+.purge-tuft-2 { --bend: 4deg; animation-delay: -.77s; }
+.purge-tuft-3 { --bend: 5deg; animation-delay: -.75s; }
+.purge-tuft-4 { --bend: 3deg; animation-delay: -.8s; }
+.purge-tuft-hair { fill: #f4c26b; stroke: #d99a3a; stroke-width: 1; stroke-linejoin: round; }
+.purge-tuft-2 .purge-tuft-hair, .purge-tuft-3 .purge-tuft-hair { fill: #e9ad4f; }
+.purge-tuft-line { fill: none; stroke: #b9792a; stroke-width: 1.4; stroke-linecap: round; opacity: .7; }
+.purge-dust-tile { transform-box: fill-box; transform-origin: center; animation: purge-dust 1.6s infinite; }
+.purge-dust-1 { animation-delay: -1.55s; } .purge-dust-2 { animation-delay: -1.5s; } .purge-dust-3 { animation-delay: -1.45s; }
+.purge-fill-cache { fill: #5fd0aa; } .purge-fill-deps { fill: #f0b45f; } .purge-fill-vm { fill: #f48fb8; } .purge-fill-archive { fill: #4aa8e0; }
+.purge-logo-sm .purge-broom, .purge-logo-sm .purge-broom-sweep, .purge-logo-sm .purge-dust-tile,
+.purge-logo-sm .purge-broom-stick, .purge-logo-sm .purge-broom-grip, .purge-logo-sm .purge-broom-head, .purge-logo-sm .purge-tuft { animation: none; }
+.purge-logo-sm .purge-dust { display: none; }
+.purge-logo.is-launch { animation: purge-launch 900ms var(--ease) both; }
+@keyframes purge-sweep {
+  0% { transform: rotate(10deg); animation-timing-function: ease-in-out; }
+  12% { transform: rotate(13deg); animation-timing-function: cubic-bezier(.55, 0, .35, 1); }
+  56% { transform: rotate(-9deg); animation-timing-function: ease-in-out; }
+  100% { transform: rotate(10deg); }
+}
+@keyframes purge-lift { 0%, 56%, 96%, 100% { transform: translateY(0); } 76% { transform: translateY(-6px); } }
+/* Bend peaks at the fastest moment of each stroke, toward the motion: hard on
+   the push, lighter on the lifted return. */
+@keyframes purge-bend {
+  0% { d: path("M80 18 Q91 55 80 92"); animation-timing-function: ease-in-out; }
+  47% { d: path("M80 18 Q74 55 80 92"); animation-timing-function: ease-in-out; }
+  100% { d: path("M80 18 Q91 55 80 92"); }
+}
+@keyframes purge-head {
+  0% { transform: rotate(6deg); animation-timing-function: cubic-bezier(.6, 0, .4, 1); }
+  16% { transform: rotate(-8deg); animation-timing-function: ease-in-out; }
+  100% { transform: rotate(6deg); }
+}
+@keyframes purge-tuft {
+  0% { transform: rotate(var(--bend)); animation-timing-function: cubic-bezier(.6, 0, .4, 1); }
+  16% { transform: rotate(calc(var(--bend) * -1.4)); animation-timing-function: ease-in-out; }
+  100% { transform: rotate(var(--bend)); }
+}
+@keyframes purge-dust {
+  0% { opacity: 0; transform: translate(-3px, 1px) scale(.6); animation-timing-function: ease-out; }
+  14%, 52% { opacity: 1; transform: none; animation-timing-function: cubic-bezier(.2, .7, .3, 1); }
+  88%, 100% { opacity: 0; transform: translate(28px, -24px) rotate(90deg) scale(.8); }
+}
+@keyframes purge-launch { from { opacity: 0; transform: translate(-36px, 50px) scale(.8) rotate(-10deg); } to { opacity: 1; transform: none; } }
+
+/* ---------------------------------------------------------------- splash */
+
+.purge-splash { align-items: center; justify-content: center; text-align: center; padding: 36px 20px; min-height: 100%; }
+.purge-splash-in { position: relative; z-index: 2; display: grid; justify-items: center; }
+.purge .purge-splash-word { font-size: 60px; line-height: .95; margin-top: 8px; }
+.purge-splash-tag { color: rgba(255, 255, 255, .86); font-size: 18px; margin: 14px 0 26px; max-width: 400px; }
+.purge-splash-note { font-size: 13px; color: rgba(255, 255, 255, .78); margin-top: 18px; }
+
+/* ------------------------------------------------------- hero (top panel) */
+
+.purge-hero { padding: 0 0 56px; }
+.purge-hero-res { padding-bottom: 60px; }
+.purge-topline { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; max-width: 860px; margin: 0 auto; width: 100%; }
+.purge-topline-right { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.purge-brand { display: inline-flex; align-items: center; gap: 8px; font-family: var(--p-display); font-weight: 600; font-size: 18px; color: #fff; }
+.purge-hero-in { position: relative; z-index: 2; max-width: 860px; margin: 0 auto; padding: 10px 16px 0; display: flex; align-items: flex-start; gap: 16px; width: 100%; }
+.purge-hero-tx { flex: 1; min-width: 0; }
+.purge .purge-hero-in h1 { font-size: 40px; line-height: 1; margin-top: 8px; }
+.purge-lead { margin-top: 12px; color: rgba(255, 255, 255, .88); max-width: 480px; }
+.purge-hero-tx .purge-chips { justify-content: flex-start; margin-top: 16px; }
+.purge-hero-big { font-family: var(--p-display); font-weight: 600; font-size: 68px; line-height: .95; letter-spacing: -.02em; margin-top: 10px; color: #fff; }
+.purge-hero-sub { margin-top: 10px; color: rgba(255, 255, 255, .9); font-size: 16px; max-width: 560px; }
+.purge-hero-foot { position: relative; z-index: 2; max-width: 860px; margin: 18px auto 0; padding: 0 16px; width: 100%; }
+.purge-hero-foot .purge-chips { justify-content: flex-start; }
+.purge-low { margin-top: 12px; font-size: 14px; font-weight: 600; color: #ffb4ab; }
+.is-narrow .purge-hero-in h1 { font-size: 30px; }
+.purge .purge-hero-in h1.purge-hero-big { font-size: 68px; line-height: .95; margin-top: 10px; color: #fff; letter-spacing: -.02em; }
+.is-narrow .purge-hero-big, .purge .is-narrow .purge-hero-in h1.purge-hero-big { font-size: 50px; }
+.is-narrow .purge-onboard .purge-hero-mark { display: none; }
+.is-narrow .purge-hero-res .purge-hero-mark .purge-logo { width: 84px; }
+
+.purge-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.purge-chip {
+  border-radius: 999px; padding: 8px 16px; font-size: 14px; font-weight: 500; color: #fff;
+  background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .18);
+}
+.purge-chip b { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.purge-meter { height: 10px; border-radius: 999px; background: rgba(255, 255, 255, .18); position: relative; overflow: hidden; margin-top: 14px; }
+.purge-meter i { position: absolute; top: 0; bottom: 0; transform-origin: left; animation: purge-grow-x 750ms var(--ease) 300ms both; }
+.purge-meter-used { left: 0; width: var(--purge-used, 0%); background: rgba(255, 255, 255, .9); }
+.purge-meter-review, .purge-key.is-review { background: repeating-linear-gradient(135deg, #5fd0ff 0 3px, #2a8fc4 3px 6px); }
+/* A 2px gap of the panel colour, so the review part never runs into the used part. */
+.purge-meter-review { left: var(--purge-used, 0%); width: var(--purge-review, 0%); box-shadow: inset 2px 0 0 var(--p-hero); }
+.purge-meter .purge-meter-review { animation-delay: 700ms; }
+.purge-meter.is-low .purge-meter-used, .purge-chips.is-low .purge-key.is-used { background: #ffb4ab; }
+/* The meter's key, on the chips above it. */
+.purge-key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 7px; vertical-align: -1px; }
+.purge-key.is-free { background: rgba(255, 255, 255, .18); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .55); }
+.purge-key.is-used { background: rgba(255, 255, 255, .9); }
+
+/* --------------------------------------------------------------- cards */
+
+.purge-lift { margin-top: -36px; position: relative; z-index: 3; padding-bottom: 24px; }
+.purge-card {
+  background: var(--p-surface); border: 1px solid var(--p-line); border-radius: 24px;
+  box-shadow: var(--p-shadow); padding: 20px; margin-top: 16px; scroll-margin-top: 16px;
+}
+.purge-enter > .purge-card:first-child, .purge-enter > .purge-tile-main:first-child { margin-top: 0; }
+.purge-card h2 { font-size: 20px; }
+.purge-card.is-flash { animation: purge-flash 1.2s ease-out; }
+
+.purge-note { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between; border-left: 5px solid var(--p-blue); }
+.purge-note-text { flex: 1 1 260px; }
+.purge-note-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.purge-note-failed { width: 100%; margin: 0; padding-left: 18px; font-size: 13px; color: var(--p-danger); overflow-wrap: anywhere; }
+.purge-scan-note { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 16px; font-size: 14px; color: var(--p-text); padding: 0 4px; }
+.purge-scan-note.is-boxed { padding: 14px 18px; border-left: 5px solid var(--p-warn); }
+.purge-none { margin: 12px 4px 0; font-size: 14px; color: var(--p-text); }
+.purge-foot-note { font-size: 13px; color: var(--p-muted); margin-top: 22px; text-align: center; }
+
+/* ------------------------------------------------------------ onboarding */
+
+.purge .purge-tile-main {
+  position: relative; overflow: hidden; display: flex; align-items: center; justify-content: flex-start; gap: 16px; width: 100%; text-align: left;
+  padding: 22px; border-radius: 28px; border: 0; color: #fff; margin-top: 16px;
+  background: linear-gradient(135deg, var(--p-navy) 0%, var(--p-ink) 100%); box-shadow: 0 20px 40px rgba(15, 27, 45, .28);
+  transition: transform 150ms var(--ease);
+}
+.purge .purge-tile-main:hover:not(:disabled) { transform: translateY(-3px); background: linear-gradient(135deg, var(--p-navy) 0%, var(--p-ink) 100%); }
+.purge-tile-main .purge-tile-ico { width: 58px; height: 58px; background: rgba(255, 255, 255, .12); color: #fff; }
+.purge-tile-main .purge-tile-ico svg { width: 28px; height: 28px; }
+.purge-tile-main-tx { flex: 1; min-width: 0; }
+.purge-tile-main b { font-family: var(--p-display); font-weight: 600; font-size: 24px; display: block; line-height: 1.1; }
+.purge-tile-main small { display: block; margin-top: 4px; color: rgba(255, 255, 255, .86); font-size: 14px; }
+.purge-go { flex: none; pointer-events: none; }
+.is-tight .purge-tile-main { flex-wrap: wrap; }
+.is-tight .purge-tile-main-tx { flex-basis: calc(100% - 74px); } /* its own row beside the icon; the button wraps below */
+.is-tight .purge-go { margin-left: 74px; }
+
+.purge-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(150px, calc((100% - 24px) / 3))), 1fr)); gap: 12px; margin-top: 12px; } /* at most 3 a row: 6 tiles split 3 + 3 */
+.purge .purge-tile {
+  display: grid; gap: 10px; align-content: start; justify-content: stretch; justify-items: start; text-align: left; padding: 16px; min-height: 108px;
+  border-radius: 24px; background: var(--p-surface); color: var(--p-text); border: 1px solid var(--p-line);
+  box-shadow: var(--p-shadow); transition: transform 150ms var(--ease), border-color 150ms var(--ease);
+}
+.purge .purge-tile:hover:not(:disabled) { transform: translateY(-3px); border-color: var(--p-blue); background: var(--p-surface); }
+.purge-tile-ico { width: 42px; height: 42px; border-radius: 50%; background: var(--p-review-bg); color: var(--p-blue-text); display: grid; place-items: center; }
+.purge-tile b { font-family: var(--p-display); font-weight: 600; font-size: 16px; line-height: 1.2; display: block; color: var(--p-heading); }
+.purge-tile small { display: block; color: var(--p-muted); font-size: 13px; line-height: 1.35; margin-top: 2px; overflow-wrap: anywhere; }
+.purge .purge-tile-other { border-style: dashed; border-color: var(--p-muted); box-shadow: none; background: transparent; }
+.purge .purge-tile-other.is-open { border-color: var(--p-blue); }
+.purge .purge-grp { font-size: 18px; margin-top: 26px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.purge-grp small { font: 400 14px/1.4 var(--p-font); color: var(--p-text); }
+.purge-other label { display: block; }
+.purge-other-row { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+.purge .purge-other input[type=text] {
+  flex: 1 1 200px; height: auto; font: 500 14px/1.3 var(--font-monospace, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--p-text); background: var(--p-bg); border: 1px solid var(--p-line); border-radius: 16px; padding: 12px 16px;
+}
+.purge-err { color: var(--p-danger); font-size: 13px; margin-top: 8px; }
+
+/* -------------------------------------------------------------- scanning */
+
+.purge-scan { align-items: center; justify-content: center; text-align: center; padding: 30px 18px; min-height: 100%; }
+.purge-scan-in { position: relative; z-index: 2; display: grid; justify-items: center; width: 100%; max-width: 520px; }
+.purge .purge-scan h1 { font-size: 30px; margin-top: 4px; overflow-wrap: anywhere; }
+.purge-count { font-family: var(--p-display); font-weight: 600; font-size: 60px; line-height: 1; margin-top: 18px; font-variant-numeric: tabular-nums; }
+.purge-count-l { color: var(--p-sky); font-size: 14px; font-weight: 500; margin-top: 4px; }
+.is-tight .purge-count { font-size: 46px; }
+.purge-wave { display: flex; align-items: flex-end; gap: 6px; height: 40px; margin: 22px 0 18px; }
+.purge-wave i { width: 6px; height: 100%; border-radius: 3px; background: var(--p-sky); transform-origin: bottom; animation: purge-bar 1.8s var(--ease) infinite; }
+.purge-wave .purge-n1 { animation-delay: 90ms; } .purge-wave .purge-n2 { animation-delay: 180ms; } .purge-wave .purge-n3 { animation-delay: 270ms; }
+.purge-wave .purge-n4 { animation-delay: 360ms; } .purge-wave .purge-n5 { animation-delay: 450ms; } .purge-wave .purge-n6 { animation-delay: 540ms; }
+.purge-wave .purge-n7 { animation-delay: 630ms; } .purge-wave .purge-n8 { animation-delay: 720ms; } .purge-wave .purge-n9 { animation-delay: 810ms; }
+.purge-wave .purge-n10 { animation-delay: 900ms; }
+.purge-pathpill {
+  margin-top: 14px; max-width: 100%; border-radius: 999px; padding: 9px 16px; font-size: 13px;
+  background: rgba(0, 0, 0, .28); color: rgba(255, 255, 255, .92); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: ltr;
+}
+.purge-scan .purge-btn { margin-top: 22px; }
+
+/* --------------------------------------------------------------- results */
+
+.purge-chart-slot { margin-top: 14px; }
+.purge-chart { width: 100%; }
+.purge-chart-found { height: 260px; }
+.purge-chart-map { height: clamp(260px, 46vh, 480px); }
+/* Whole-drive map (0.2.2): summary line, chart and key. */
+.purge-chart-drive { height: 440px; margin-top: 12px; }
+.is-narrow .purge-chart-drive { height: 520px; }
+.purge-drive-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 12px; padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--p-blue) 8%, var(--p-surface)); border: 1px solid color-mix(in srgb, var(--p-blue) 22%, var(--p-line)); font-size: 14px; color: var(--p-text); }
+.purge-drive-sum b { font-family: var(--p-display); font-weight: 600; font-size: 20px; color: var(--p-heading); }
+.purge-drive-mid { flex: 1 1 280px; }
+.purge-drive-sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; flex: none; background: var(--cat, var(--p-muted)); }
+.purge-drive-sw.is-out { background: repeating-linear-gradient(135deg, var(--cat) 0 4px, color-mix(in srgb, var(--p-text) 14%, var(--cat)) 4px 7px); }
+.purge-drive-sw.is-free { background: transparent; box-shadow: inset 0 0 0 1.5px var(--p-line); }
+.purge-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--p-muted); }
+.purge-legend li, .purge .purge-legend button { display: inline-flex; align-items: center; gap: 6px; }
+.purge .purge-legend button { border: 0; background: none; padding: 2px 0; color: inherit; font-size: inherit; }
+.purge .purge-legend button:hover { color: var(--p-text); text-decoration: underline; }
+
+.purge-card.purge-sel {
+  display: flex; align-items: center; gap: 18px; flex-wrap: wrap; color: #fff; border: 0;
+  background: linear-gradient(135deg, var(--p-navy) 0%, var(--p-ink) 100%); box-shadow: 0 20px 40px rgba(15, 27, 45, .22);
+}
+.purge .purge-sel h2 { color: #fff; font-size: 16px; font-weight: 500; font-family: var(--p-font); }
+.purge-donut { width: 92px; height: 92px; border-radius: 50%; flex: none; position: relative; background: rgba(255, 255, 255, .14); }
+.purge-donut.is-on { background: var(--purge-donut); }
+.purge-donut::after { content: ""; position: absolute; inset: 13px; border-radius: 50%; background: #14284a; }
+.purge-donut b { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; font-family: var(--p-display); font-size: 20px; font-weight: 600; }
+.purge-sel-tx { flex: 1 1 200px; min-width: 0; }
+.purge-sel-big { font-family: var(--p-display); font-weight: 600; font-size: 38px; line-height: 1; margin-top: 6px; }
+.purge-sel-note { font-size: 13.5px; color: rgba(255, 255, 255, .84); margin-top: 8px; }
+.purge .purge-sel button.purge-link { color: rgba(255, 255, 255, .86); align-self: flex-start; }
+.purge .purge-sel button.purge-link:hover { color: #fff; }
+.is-tight .purge-card.purge-sel { flex-wrap: nowrap; gap: 12px; }
+.is-tight .purge-donut { width: 66px; height: 66px; }
+.is-tight .purge-donut::after { inset: 10px; }
+.is-tight .purge-sel-big { font-size: 30px; }
+/* Nothing picked yet: a quiet card, not the dark one. */
+.purge-card.purge-sel.is-empty { background: var(--p-surface); color: var(--p-text); border: 1px solid var(--p-line); box-shadow: var(--p-shadow); padding: 16px 20px; }
+.purge .purge-sel.is-empty h2 { color: var(--p-heading); }
+.purge-sel.is-empty .purge-sel-note { color: var(--p-muted); margin-top: 4px; font-size: 14px; }
+
+.purge-cat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 12px; margin-top: 16px; }
+.purge-cat-grid > *, .purge-tiles > * { min-width: 0; }
+.purge .purge-cat-card {
+  display: grid; gap: 4px; justify-content: stretch; justify-items: start; text-align: left; padding: 16px; border-radius: 24px;
+  border: 1px solid var(--p-line); background: var(--p-surface); color: var(--p-text); box-shadow: var(--p-shadow);
+  transition: transform 150ms var(--ease), border-color 150ms var(--ease);
+}
+.purge .purge-cat-card:hover { transform: translateY(-2px); background: var(--p-surface); }
+.purge .purge-cat-card[aria-pressed="true"] { border-color: var(--p-blue); box-shadow: 0 0 0 2px var(--p-blue), var(--p-shadow); }
+.purge-cat-top { display: flex; align-items: center; gap: 8px; min-width: 0; justify-self: stretch; overflow-wrap: anywhere; font-family: var(--p-display); font-weight: 600; font-size: 15px; line-height: 1.25; color: var(--p-heading); }
+.purge-cat-big { font-family: var(--p-display); font-weight: 600; font-size: 28px; line-height: 1.1; margin-top: 4px; }
+.purge-cat-meta { font-size: 13px; color: var(--p-muted); }
+.purge-cat-bar { justify-self: stretch; height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--p-muted) 35%, transparent); margin-top: 8px; overflow: hidden; }
+.purge-cat-bar i { display: block; height: 100%; width: 100%; background: var(--cat, var(--p-blue)); transform-origin: left; transform: scaleX(var(--purge-fill, 0)); transition: transform 550ms var(--ease); }
+
+.purge-detail { border-top: 5px solid var(--cat, var(--p-line)); }
+.purge-detail-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.purge .purge-detail-head h2 { flex: 1 1 220px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.purge-all { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; cursor: pointer; }
+.purge-more-note { color: var(--p-muted); font-size: 13px; padding-top: 10px; border-top: 1px solid var(--p-line); }
+
+.purge-rows { list-style: none; margin: 10px 0 0; padding: 0; }
+.purge-rows-scroll { max-height: 420px; overflow-y: auto; }
+.purge-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--p-line); }
+.purge-row-label { flex: 1 1 180px; min-width: 0; display: grid; gap: 1px; cursor: pointer; }
+.purge-row-name { font-weight: 600; overflow-wrap: anywhere; }
+.purge-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--purge-swatch); margin-right: 8px; vertical-align: 1px; }
+.purge-row-meta { font-size: 12.5px; color: var(--p-muted); overflow-wrap: anywhere; }
+.purge-row-warn { font-size: 12.5px; font-weight: 500; color: var(--p-warn); }
+.purge-row-warn.is-on { font-weight: 700; }
+.purge-row-locked { font-size: 12.5px; color: var(--p-muted); display: flex; align-items: center; gap: 4px; }
+.purge-row-locked .purge-icon svg { width: 12px; height: 12px; }
+.purge-row-acts { display: flex; gap: 2px; }
+.purge-row-size { font-family: var(--p-display); font-weight: 600; min-width: 68px; text-align: right; }
+/* Rows that are only shown: no checkbox, so the text lines up with the checkbox column. */
+.purge-row-info .purge-row-label { cursor: default; padding-left: 28px; }
+.purge-row-info .purge-row-size { white-space: nowrap; }
+.purge-cmd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.purge-cmd code { font-family: var(--font-monospace, ui-monospace, Menlo, monospace); font-size: 12px; background: var(--p-review-bg); color: var(--p-text); padding: 3px 6px; border-radius: 6px; overflow-wrap: anywhere; user-select: text; }
+
+.purge-crumbs { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; margin-top: 12px; font-size: 14px; font-weight: 500; }
+.purge-crumb-wrap { display: inline-flex; align-items: center; gap: 4px; }
+.purge button.purge-crumb { border: 0; background: none; padding: 2px 4px; color: var(--p-muted); font-size: 14px; }
+.purge button.purge-crumb:hover { color: var(--p-text); text-decoration: underline; }
+.purge button.purge-crumb.is-current { color: var(--p-text); font-weight: 600; }
+.purge-crumb-sep { color: var(--p-muted); }
+.purge-crumb-size { margin-left: auto; font-weight: 600; }
+.purge-map-empty { height: 160px; margin-top: 14px; display: flex; align-items: center; justify-content: center; color: var(--p-muted); font-size: 14px; padding: 16px; text-align: center; background: var(--p-bg); border-radius: 16px; }
+.purge button.purge-toggle {
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; padding: 6px 14px; border-radius: 999px;
+  border: 1px solid var(--p-line); background: var(--p-surface); color: var(--p-text); font-size: 13px; font-weight: 600;
+}
+.purge-chev { transition: transform 150ms var(--ease); }
+.purge-chev svg { width: 14px; height: 14px; }
+.purge-toggle.is-open .purge-chev { transform: rotate(180deg); }
+
+.purge-hist { list-style: none; margin: 8px 0 0; padding: 0; }
+.purge-hist li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--p-line); flex-wrap: wrap; }
+.purge-hist-tx { flex: 1 1 180px; display: grid; min-width: 0; overflow-wrap: anywhere; }
+.purge-hist-tx small { color: var(--p-muted); font-size: 12.5px; }
+.purge-hist b { font-family: var(--p-display); font-weight: 600; }
+.purge-hist-manual { font-size: 12.5px; color: var(--p-muted); max-width: 16em; text-align: right; }
+.purge-hist-error { flex-basis: 100%; font-size: 13px; color: var(--p-danger); overflow-wrap: anywhere; }
+
+/* The floating dock. */
+.purge-dock-wrap { position: sticky; bottom: 0; z-index: 6; padding: 0 12px 12px; margin-top: auto; pointer-events: none; animation: purge-fade-in 300ms var(--ease) both; }
+.purge-dock {
+  pointer-events: auto; max-width: 836px; margin: 0 auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 8px 8px 22px; border-radius: 999px; color: #fff; background: var(--p-ink);
+  box-shadow: var(--p-shadow-dock); border: 1px solid rgba(255, 255, 255, .1);
+}
+.purge-dock-tot { flex: 1 1 140px; font-weight: 600; font-size: 15px; }
+.purge-dock-tot span { color: rgba(255, 255, 255, .78); font-weight: 400; }
+.purge .purge-dock .purge-btn { padding: 10px 18px; }
+.purge .purge-dock .purge-btn-blue { box-shadow: none; }
+.purge-dock .purge-icon svg { width: 18px; height: 18px; }
+.is-tight .purge-dock { border-radius: 28px; padding: 14px; }
+.is-tight .purge-dock-tot { flex-basis: 100%; }
+.is-tight .purge-dock .purge-btn { flex: 1; }
+
+/* ---------------------------------------------------------------- modals */
+
+.modal.purge-modal { background: var(--p-surface); color: var(--p-text); border: 1px solid var(--p-line); border-radius: 28px; max-width: 480px; font: 400 15px/1.5 var(--p-font); padding: 26px; }
+.purge-modal h3, .purge-modal .modal-title { font-family: var(--p-display); font-weight: 600; line-height: 1.15; font-size: 21px; color: var(--p-text); margin-bottom: 10px; }
+.purge-modal p.purge-confirm-warned { color: var(--p-warn); font-weight: 600; }
+.purge-modal p { font-size: 14px; color: var(--p-muted); }
+.purge-confirm-list { max-height: 40vh; overflow: auto; margin-top: 14px; }
+.purge-confirm-row { display: grid; grid-template-columns: 1fr auto; gap: 12px; padding: 8px 0; border-top: 1px solid var(--p-line); font-size: 14px; }
+.purge-confirm-row .purge-name { overflow-wrap: anywhere; }
+.purge-confirm-row .purge-warn { display: block; font-size: 12.5px; color: var(--p-warn); font-weight: 600; }
+.purge-confirm-row .purge-size { font-family: var(--p-display); font-weight: 600; font-variant-numeric: tabular-nums; }
+.purge-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
+
+/* --------------------------------------------------------- reduced motion */
+
+/* Doubled class names outrank every motion rule above, without !important. */
+@media (prefers-reduced-motion: reduce) {
+  .purge.purge.purge *, .purge.purge.purge *::before, .purge.purge.purge *::after,
+  .purge-modal.purge-modal.purge-modal * { animation: none; transition: none; }
+}
