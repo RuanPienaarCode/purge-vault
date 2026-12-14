@@ -361,7 +361,7 @@ const SHELL_FILES = ['.zshrc', '.zprofile', '.zshenv', '.bash_profile', '.bashrc
 
 /** Where PATH points into /usr/local/opt or /usr/local/Cellar (macOS): Obsidian's PATH and the shell startup files. */
 async function intelPathHints() {
-  if (PLATFORM !== 'darwin') return [];
+  if (PLATFORM !== 'darwin' || !(exists('/usr/local/Cellar') || exists('/usr/local/Homebrew'))) return [];
   const files = [];
   for (const n of SHELL_FILES) {
     try { files.push({ name: `~/${n}`, text: await fs.promises.readFile(path.join(HOME, n), 'utf8') }); } catch { /* none */ }
