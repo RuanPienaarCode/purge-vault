@@ -2,6 +2,46 @@
 
 See what fills your computer's disk, get suggestions for what is safe to clear, and move only the items you pick to the Trash (macOS, Linux) or the Recycle Bin (Windows). Nothing is deleted outright: you can put things back until you empty the Trash.
 
+## Screenshots
+
+The pictures use made-up sample data.
+
+**1. Choose a place to scan:** the whole Mac, a common folder, your code projects, or any folder you pick.
+
+![Purge's start screen, with tiles for Whole Mac, Home, Downloads, Applications, Library, Documents, a Dev code folder and Other folder](./images/choose.png)
+
+**2. Scanning:** a live count of files and space while Purge maps the place you chose.
+
+![The scanning screen, showing files counted, gigabytes scanned, time elapsed, the folder being read and a Stop button](./images/scanning.png)
+
+**3. Results:** how much was found, and the whole-drive map showing where it sits on the disk.
+
+![Results header saying 54.1 GB was found, above a whole-drive map that splits the disk into not scanned, free space, home folder and Applications](./images/results.png)
+
+**4. What was found:** each item as a tile sized by the space it takes, coloured by group.
+
+![The What was found treemap, with tiles such as vm_bundles, Xcode_15.xip, library.photoslibrary and app caches, and a colour legend of the groups](./images/found.png)
+
+**5. Disk map, zoomed into a folder:** click a folder to look inside it.
+
+![The disk map zoomed into This Mac, you, Library, showing Application Support, Developer and Caches as nested tiles](./images/disk-map.png)
+
+**6. Pick what to clear:** each group says whether it is safe to clear or should be reviewed first.
+
+![Your selection showing 7.92 GB from 8 items, the group cards with Caches and Project dependencies selected, and the Caches list with every row ticked](./images/selected.png)
+
+**7. Confirm:** Purge lists every item before anything moves to the Trash.
+
+![A confirm dialog asking to move 8 items, 7.92 GB, to the Trash, listing each path and size, with Cancel and Move to Trash buttons](./images/confirm.png)
+
+**8. Restore:** put back anything Purge moved, until you empty the Trash.
+
+![The Recently moved to the Trash list, with eight items and a Restore button beside each](./images/history.png)
+
+**Dark theme:** Purge follows Obsidian's light or dark theme.
+
+![The results header and whole-drive map in Obsidian's dark theme](./images/results-dark.png)
+
 ## What it does
 
 - **Scan** your whole computer, your home folder, Downloads, app data and caches, code folders, or any folder you choose.
