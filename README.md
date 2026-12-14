@@ -101,14 +101,15 @@ As the [Obsidian developer policies](https://docs.obsidian.md/Community+director
 - **Restore.** Putting an item back moves it from the Trash to where it was, creating the folder it was in if that is gone, and removes the Trash's record of it. On Linux without `gio`, **Empty Trash…** deletes the files in your Trash folder itself.
 - **System programs.** Purge runs the system's own tools: on macOS `lsof`, `mdls`, `du`, `df`, `open` and Finder (through `osascript`); on Windows PowerShell (to use the Recycle Bin) and File Explorer; on Linux `du`, `df` and `gio` when present. To judge git worktrees it runs read-only `git` commands in them (`status`, `rev-parse`, `branch -r --contains`, `merge-base`, `cherry`), and `git worktree prune` after you move one to the Trash. On macOS it asks `docker system df`, `docker buildx ls` and `docker buildx du` (only for builders already running), `xcrun simctl list`/`runtime list` and `rustup toolchain list` for sizes, when they are installed, and runs `ps` to see which programs are running from where (command lines stay in memory, are only compared with the paths Purge lists, and are never saved or shown). Every command gets an argument list, never a shell, and a time limit; a missing tool just hides its rows.
 - **Other apps.** On macOS, **Allow Full Disk Access** opens the Privacy pane of System Settings. **Show** opens Finder, File Explorer or your file manager. **Copy** puts a command on the clipboard; Purge never runs it.
-- **Saved data.** The restore history (the original location, size and Trash location of each item Purge moved) is saved in the plugin's `data.json` inside your vault's config folder, so it syncs wherever your vault syncs. A random id for this computer is kept in Obsidian's local storage, which never syncs, so each computer lists and restores only what it moved itself.
+- **Saved data.** The restore history (the original location, size and Trash location of each item Purge moved) is saved in the plugin's `data.json` inside your vault's config folder, so it syncs wherever your vault syncs. A random id for this computer is kept in Obsidian's local storage (through Obsidian's own local-storage call on 1.8.7 and later, the browser storage before that), which never syncs, so each computer lists and restores only what it moved itself.
 - **No network.** Purge makes no network requests, collects no data, shows no ads and needs no account.
+- **No runtime dependencies.** Since 0.3.0 `main.js` is Purge's own code only: no third-party package is bundled. The screens are plain DOM and the maps are SVG drawn by Purge itself.
 
 ## Develop
 
 ```bash
-npm install
-npm test            # node --test: safety rules for each platform, scanner, trash formats, charts
+npm ci
+npm test            # node --test: safety rules for each platform, scanner, trash formats, treemap layout, screens
 npm run lint        # Obsidian's eslint-plugin-obsidianmd rules
 npm run build       # src/ -> main.js and styles.css (both are build output; edit src/ only)
 PURGE_VAULT_PATH=/path/to/vault ./scripts/deploy.sh
@@ -116,8 +117,8 @@ PURGE_VAULT_PATH=/path/to/vault ./scripts/deploy.sh
 
 The scanner (`src/scan.js`) walks a bounded worker stack and prunes each folder as it finishes, so a scan of millions of files keeps a flat memory footprint. Every call to the operating system lives in `src/platform.js`.
 
-Charts use [Apache ECharts](https://echarts.apache.org/) (Apache-2.0).
+There are no runtime dependencies: `package.json` lists build and test tools only. The screens (`src/ui/`) are plain JavaScript that builds DOM through a small helper (`src/ui/dom.js`); the maps are SVG, laid out by `src/treemap.js` and drawn by `src/treemap-chart.js`, which keep the look of the Apache ECharts treemap Purge used up to 0.2.5. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-Purge is released under the [MIT License](LICENSE). The release files also bundle Apache ECharts and zrender, React, and the Poppins font; their licences and notices are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Purge is released under the [MIT License](LICENSE). `styles.css` bundles the Poppins font, and part of the chart code is adapted from Apache ECharts and zrender; their licences and notices are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

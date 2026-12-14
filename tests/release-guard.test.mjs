@@ -15,7 +15,7 @@ async function bundledPackages() {
   const common = { bundle: true, write: false, metafile: true, logLevel: 'silent', absWorkingDir: root };
   const js = await esbuild.build({
     ...common, entryPoints: ['src/main.js'], outfile: 'out.js', format: 'cjs', platform: 'browser', target: 'chrome120',
-    external: ['obsidian', 'electron', ...builtinModules], jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
+    external: ['obsidian', 'electron', ...builtinModules],
   });
   const css = await esbuild.build({ ...common, entryPoints: ['src/styles.css'], outfile: 'out.css', loader: { '.woff2': 'dataurl' } });
   const pkgs = new Set();
@@ -43,13 +43,30 @@ function licenceFiles(pkg) {
 test('THIRD-PARTY-NOTICES.md carries the full licence text of every bundled package', async () => {
   const notices = squash(read('THIRD-PARTY-NOTICES.md'));
   const pkgs = await bundledPackages();
-  assert.ok(pkgs.includes('echarts') && pkgs.includes('react'), `bundle analysis found ${pkgs.join(', ')}`);
+  // 0.3.0: no runtime dependencies. Only the display font (inlined into styles.css) ships from npm.
+  assert.deepEqual(pkgs, ['@fontsource/poppins'], `bundle analysis found ${pkgs.join(', ')}`);
   for (const pkg of pkgs) {
     const files = licenceFiles(pkg);
     assert.ok(files.length, `${pkg} ships no licence file to copy`);
     assert.ok(notices.includes(`## ${pkg}`), `THIRD-PARTY-NOTICES.md has no section for ${pkg}`);
     for (const f of files) assert.ok(notices.includes(squash(fs.readFileSync(f, 'utf8'))), `THIRD-PARTY-NOTICES.md lacks the text of ${path.relative(root, f)}`);
   }
+});
+
+// What no longer ships must not be listed as shipping.
+test('THIRD-PARTY-NOTICES.md lists nothing that no longer ships', async () => {
+  const pkgs = await bundledPackages();
+  const text = read('THIRD-PARTY-NOTICES.md');
+  // A bundled package's section opens with its version; adapted code says "Adapted, not bundled".
+  const bundled = [...text.matchAll(/^## (\S+)\n\nVersion /gm)].map(m => m[1]);
+  for (const s of bundled) assert.ok(pkgs.includes(s), `THIRD-PARTY-NOTICES.md lists ${s} as shipping, but it is not in the build`);
+  for (const gone of ['react', 'react-dom', 'scheduler', 'tslib', 'd3']) assert.doesNotMatch(text, new RegExp(`^## ${gone}\\b`, 'm'), `${gone} no longer ships`);
+  for (const s of [...text.matchAll(/^## (.+)$/gm)].map(m => m[1])) assert.ok(bundled.includes(s) || / \(adapted code\)$/.test(s), `section "${s}" is neither a bundled package nor marked adapted`);
+});
+
+test('package.json has no runtime dependencies', () => {
+  const pkg = JSON.parse(read('package.json'));
+  assert.equal(pkg.dependencies, undefined);
 });
 
 test('the README links the third-party notices and names MIT', () => {

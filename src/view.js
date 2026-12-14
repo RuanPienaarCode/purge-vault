@@ -1,14 +1,11 @@
 /* The Purge view: the state and every action (scan, select, trash,
-   restore), with the screens drawn by React (src/ui). render() hands the
-   current state to the React tree; nothing here builds DOM. Nothing an app
+   restore), with the screens described in src/ui. render() hands the
+   current state to them and src/ui/dom.js brings the pane in line. Nothing an app
    has open is moved, and everything goes to the Trash or Recycle Bin, never
    straight to deletion. Every call to the operating system lives in
    platform.js. */
 
 import { ItemView, Modal, Notice } from 'obsidian';
-import { createElement } from 'react';
-import { createRoot } from 'react-dom/client';
-import { flushSync } from 'react-dom';
 import fs from 'fs';
 import path from 'path';
 import {
@@ -19,34 +16,24 @@ import {
 } from './core.js';
 import { transcriptDays } from './extras.js';
 import { scan, ScanAborted } from './scan.js';
-import { echarts, foundOption, mapData, mapOption, driveOption } from './charts.js';
+import { foundOption, mapData, mapOption, driveOption } from './charts.js';
+import { TreemapChart } from './treemap-chart.js';
 import { driveMap, blindSpot } from './drive.js';
 import {
   PLATFORM, HOME, SEP, WORDS, cloudFolders, diskInfo, measure, keepPaths, loadAppDates,
   openFiles, trashItem, restoreItem, probeTrash, emptyTrash,
   exists, lstat, realPath, fullRealPath, tilde, loadExtras, pruneWorktrees, hasFullDiskAccess, blindPlaces,
 } from './platform.js';
-import { App } from './ui/App.jsx';
+import { App, screenState, widthClass } from './ui/App.js';
+import { render as draw, unmount } from './ui/dom.js';
+import { screenFor } from './ui/model.js';
 import { BROOM_ICON } from './ui/icon.js';
-import { plural, reducedMotion } from './ui/parts.jsx';
+import { plural, reducedMotion } from './ui/parts.js';
+import { deviceId } from './device.js';
 
 export const VIEW_TYPE = 'purge-view';
 
 const isDark = () => activeDocument.body.hasClass('theme-dark');
-const DEVICE_KEY = 'purge-device-id';
-
-/**
- * This computer's id, kept in the browser storage Obsidian keeps per
- * computer (it never syncs with the vault), so history entries from another
- * computer can be told apart. Null when that storage can't be used.
- */
-function deviceId() {
-  try {
-    let id = window.localStorage.getItem(DEVICE_KEY);
-    if (!id) { id = crypto.randomUUID(); window.localStorage.setItem(DEVICE_KEY, id); }
-    return id;
-  } catch { return null; }
-}
 
 export class PurgeView extends ItemView {
   constructor(leaf, plugin) {
@@ -76,10 +63,13 @@ export class PurgeView extends ItemView {
     this.choosing = false;     // picking a new place while results exist
     this.lastLoc = null;       // what Rescan scans again
     this.progress = null;      // { files, bytes, current } while scanning
-    this.ui = null;            // React root
-    this.rev = 0;
-    this.device = deviceId();
-    // Chart hosts live across renders, so ECharts animates changes instead of redrawing.
+    this.mounted = false;      // the screens are in the pane (onOpen to onClose)
+    this.screen = null;        // the screen drawn last
+    this.screenData = null;    // that screen's own state (src/ui/App.js screenState)
+    this.size = null;          // width class of the pane
+    this.idSeq = 0;            // row ids, counted afresh each render
+    this.device = deviceId(this.app);
+    // Chart hosts live across renders, so the charts animate changes instead of redrawing.
     this.hosts = { found: createDiv('purge-chart purge-chart-found'), map: createDiv('purge-chart purge-chart-map'), drive: createDiv('purge-chart purge-chart-drive') };
     this.charts = {};
     this.mapNodes = new Map();
@@ -98,11 +88,11 @@ export class PurgeView extends ItemView {
     this.hosts.drive.setAttrs({ role: 'img', 'aria-label': 'Map of the whole drive: scanned folders with what was found inside them, the part not scanned, and free space. The summary above and the lists below hold the same numbers.' });
   }
 
-  /** The ECharts instance for a host, created on first use; clicks go to `onClick`. */
+  /** The chart for a host, created on first use; clicks go to `onClick`. */
   chart(key, onClick) {
     let c = this.charts[key];
     if (!c || c.isDisposed()) {
-      c = this.charts[key] = echarts.init(this.hosts[key], null, { renderer: 'canvas' });
+      c = this.charts[key] = new TreemapChart(this.hosts[key]);
     }
     c.off('click');
     if (onClick) c.on('click', onClick);
@@ -140,7 +130,13 @@ export class PurgeView extends ItemView {
   async onOpen() {
     this.contentEl.empty();
     this.contentEl.addClass('purge');
-    this.ui = createRoot(this.contentEl);
+    this.mounted = true;
+    // Pane width, not window width: Obsidian panes are often narrow on a wide screen.
+    this.paneSize = new ResizeObserver(() => {
+      const size = widthClass(this.contentEl.clientWidth);
+      if (size !== this.size) { this.size = size; this.render(); }
+    });
+    this.paneSize.observe(this.contentEl);
     this.registerEvent(this.app.workspace.on('css-change', () => this.render()));
     this.render();
     await this.pruneHistory();
@@ -152,9 +148,13 @@ export class PurgeView extends ItemView {
     if (this.scanning) this.scanning.ac.abort();
     window.cancelAnimationFrame(this.raf);
     this.resize.disconnect();
+    if (this.paneSize) { this.paneSize.disconnect(); this.paneSize = null; }
     Object.values(this.charts).forEach(c => c && !c.isDisposed() && c.dispose());
     this.charts = {};
-    if (this.ui) { this.ui.unmount(); this.ui = null; }
+    // Takes the screens away and runs their clean-up: timers, the scan clock, the count-up.
+    if (this.mounted) { this.mounted = false; unmount(this.contentEl); }
+    this.screen = null;
+    this.screenData = null;
   }
 
   async refreshDisk() {
@@ -409,10 +409,33 @@ export class PurgeView extends ItemView {
   /** Draw the current state. Synchronous, so callers can scroll to what it drew. */
   render() {
     this.contentEl.toggleClass('is-dark', this.dark);
-    if (!this.ui) return;
-    const el = createElement(App, { view: this, rev: ++this.rev });
-    flushSync(() => this.ui.render(el));
+    if (!this.mounted) return;
+    if (this.size == null) this.size = widthClass(this.contentEl.clientWidth);
+    const screen = screenFor(this);
+    const first = this.screen === null;
+    const changed = screen !== this.screen;
+    if (changed) { this.screen = screen; this.screenData = screenState(screen); }
+    this.idSeq = 0;
+    draw(this.contentEl, App({ view: this, screen, size: this.size, state: this.screenData }));
+    // A new screen starts at the top, with focus on its heading so keyboard and
+    // screen-reader users land on it too. Not on first open: the pane may be
+    // restoring in the background, and focus belongs where the user left it.
+    if (changed) {
+      this.contentEl.scrollTop = 0;
+      if (!first) this.contentEl.querySelector('[data-screen-title]')?.focus({ preventScroll: true });
+    }
+    // One-off focus a view action asked for (the note after a Trash run).
+    if (this.focusNext) {
+      const el = this.contentEl.querySelector(this.focusNext);
+      this.focusNext = null;
+      el?.focus({ preventScroll: true });
+    }
+    // The chart hosts are in place now: draw into them.
+    this.drawCharts();
   }
+
+  /** A fresh id for a row's checkbox and label, unique within one render. */
+  nextId() { return `purge-row-${++this.idSeq}`; }
 
   /* ---- navigation between screens */
 

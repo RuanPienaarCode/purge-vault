@@ -1,7 +1,7 @@
 /* The build. Root main.js and styles.css are BUILD OUTPUT — edit src/ only.
-   main.js bundles src/main.js (React UI in src/ui/*.jsx); styles.css bundles
-   src/styles.css with the one display font inlined, since a plugin ships only
-   main.js, styles.css and manifest.json.
+   main.js bundles src/main.js (plain JavaScript, no runtime dependencies);
+   styles.css bundles src/styles.css with the one display font inlined, since
+   a plugin ships only main.js, styles.css and manifest.json.
    Desktop-only plugin: Node and Electron modules stay external and resolve
    through Obsidian's own require at run time. */
 import * as esbuild from 'esbuild';
@@ -17,8 +17,6 @@ await esbuild.build({
   platform: 'browser',
   target: 'chrome120',
   external: ['obsidian', 'electron', ...builtinModules],
-  jsx: 'automatic',
-  define: { 'process.env.NODE_ENV': '"production"' },
   minify: true,
   legalComments: 'eof',
   logLevel: 'info',

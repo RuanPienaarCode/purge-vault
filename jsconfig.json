@@ -10,11 +10,9 @@
       "ES2022",
       "DOM"
     ],
-    "types": [],
-    "jsx": "react-jsx"
+    "types": []
   },
   "include": [
-    "src/**/*.js",
-    "src/**/*.jsx"
+    "src/**/*.js"
   ]
 }

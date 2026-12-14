@@ -1,6 +1,6 @@
 {
   "name": "purge-vault",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "description": "Purge: map what fills your disk and move what you pick to the Trash or Recycle Bin (macOS, Windows, Linux).",
   "private": true,
   "license": "MIT",
@@ -16,17 +16,13 @@
     "eslint": "^9.39.5",
     "eslint-plugin-obsidianmd": "^0.6.0",
     "globals": "^17.15.0",
+    "happy-dom": "^21.0.4",
     "obsidian": "^1.16.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0"
   },
   "engines": {
     "node": ">=20.19"
-  },
-  "dependencies": {
-    "echarts": "^6.1.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
   },
   "overrides": {
     "minimatch@>=7.0.0 <11.0.8": "^11.0.8"

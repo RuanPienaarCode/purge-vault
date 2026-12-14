@@ -1,17 +1,16 @@
-/* Charts: Apache ECharts 6.1.0, only the treemap parts. Option builders are
-   plain functions of data so tests can check them without a canvas. */
+/* Charts: what each treemap shows, as plain option objects in the shape the
+   echarts treemap used up to 0.2.5 (series, levels, itemStyle, label,
+   upperLabel), drawn by src/treemap-chart.js. Plain functions of data, so
+   tests can check them without a DOM.
+   Updates morph over the treemap's default 900 ms, quintic in-out: what
+   0.2.5 really did (echarts' treemap series default outranked the 600 and
+   200 ms set at the option's top level, which it never read).
+   Tooltip formatters return lines of parts ({ text, bold, muted }), never
+   HTML: the chart builds the tooltip from them with DOM calls. */
 
-import * as echarts from 'echarts/core';
-import { TreemapChart } from 'echarts/charts';
-import { TooltipComponent } from 'echarts/components';
-import { CanvasRenderer } from 'echarts/renderers';
 import { formatBytes as fmt, colorFor, inkOn, mix } from './core.js';
 
-echarts.use([TreemapChart, TooltipComponent, CanvasRenderer]);
-
-export { echarts };
-
-const esc = s => echarts.format.encodeHTML(String(s));
+const bold = text => ({ text: String(text), bold: true });
 
 function tooltip(t, formatter) {
   return { backgroundColor: t.surface, borderColor: t.line, textStyle: { color: t.text, fontSize: 13 }, confine: true, formatter };
@@ -41,10 +40,9 @@ export function foundOption(groups, selected, t) {
   const surface = toHex(t.surface);
   const total = groups.reduce((s, g) => s + g.items.reduce((a, n) => a + n.size, 0), 0) || 1;
   return {
-    animationDurationUpdate: 200,
     tooltip: tooltip(t, p => {
-      if (!p.data || !p.data.path) return '';
-      return `${esc(p.data.category)}<br><b>${esc(p.name)}</b><br>${fmt(p.value)}${selected.has(p.data.path) ? ' · selected' : ''}`;
+      if (!p.data || !p.data.path) return null;
+      return [[String(p.data.category)], [bold(p.name)], [`${fmt(p.value)}${selected.has(p.data.path) ? ' · selected' : ''}`]];
     }),
     series: [{
       id: 'found', type: 'treemap', roam: false, nodeClick: false, breadcrumb: { show: false },
@@ -110,11 +108,9 @@ export function mapData(node, { dark, selected, register, top = 60, inner = 24 }
 
 export function mapOption(data, t) {
   return {
-    animationDurationUpdate: 600,
-    animationEasingUpdate: 'cubicInOut',
     tooltip: tooltip(t, p => {
       const d = p.data || {};
-      return `<b>${esc(p.name)}</b><br>${fmt(p.value)}${d.where ? `<br><span style="opacity:.7">${esc(d.where)}</span>` : ''}`;
+      return [[bold(p.name)], [fmt(p.value)], ...(d.where ? [[{ text: String(d.where), muted: true }]] : [])];
     }),
     series: [{
       id: 'map', type: 'treemap', roam: false, nodeClick: false, breadcrumb: { show: false },
@@ -162,7 +158,7 @@ export function driveOption(map, t, { colors, labels = {}, hatch = 'rgba(16,32,4
   });
   return {
     animation: false,
-    tooltip: tooltip(t, p => (p.data && p.data.value != null ? `<b>${esc(p.name)}</b><br>${fmt(p.value)}` : '')),
+    tooltip: tooltip(t, p => (p.data && p.data.value != null ? [[bold(p.name)], [fmt(p.value)]] : null)),
     series: [{
       id: 'drive', type: 'treemap', roam: false, nodeClick: false, breadcrumb: { show: false },
       left: 0, right: 0, top: 0, bottom: 0,

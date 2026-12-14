@@ -36,8 +36,8 @@
   --c-cache: #0e7a5f; --c-deps: #b45309; --c-build: #1d3b64; --c-vm: #be185d; --c-archive: #c2410c; --c-folder: #0077c0;
   --c-worktree: #0369a1; --c-tool: #475569; --c-kept: #7c3aed;
   --ease: cubic-bezier(.22, 1, .36, 1);
-  --p-display: 'Purge Display', var(--font-interface, ui-sans-serif), system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --p-font: var(--font-interface, ui-sans-serif), system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --p-display: 'Purge Display', var(--font-interface, system-ui), system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --p-font: var(--font-interface, system-ui), system-ui, -apple-system, 'Segoe UI', sans-serif;
   color-scheme: light;
 }
 .purge.is-dark, .purge-modal.is-dark {
@@ -336,7 +336,7 @@
 .purge-other label { display: block; }
 .purge-other-row { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
 .purge .purge-other input[type=text] {
-  flex: 1 1 200px; height: auto; font: 500 14px/1.3 var(--font-monospace, ui-monospace), SFMono-Regular, Menlo, Consolas, monospace;
+  flex: 1 1 200px; height: auto; font: 500 14px/1.3 var(--font-monospace, SFMono-Regular), SFMono-Regular, Menlo, Consolas, monospace;
   color: var(--p-text); background: var(--p-bg); border: 1px solid var(--p-line); border-radius: 16px; padding: 12px 16px;
 }
 .purge-err { color: var(--p-danger); font-size: 13px; margin-top: 8px; }
@@ -442,7 +442,7 @@
 .purge-row-info .purge-row-label { cursor: default; padding-left: 28px; }
 .purge-row-info .purge-row-size { white-space: nowrap; }
 .purge-cmd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
-.purge-cmd code { font-family: var(--font-monospace, ui-monospace, Menlo, monospace); font-size: 12px; background: var(--p-review-bg); color: var(--p-text); padding: 3px 6px; border-radius: 6px; overflow-wrap: anywhere; user-select: text; }
+.purge-cmd code { font-family: var(--font-monospace, Menlo, monospace); font-size: 12px; background: var(--p-review-bg); color: var(--p-text); padding: 3px 6px; border-radius: 6px; overflow-wrap: anywhere; user-select: text; }
 
 .purge-crumbs { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; margin-top: 12px; font-size: 14px; font-weight: 500; }
 .purge-crumb-wrap { display: inline-flex; align-items: center; gap: 4px; }
@@ -515,10 +515,27 @@
 .purge-repo-head small { flex: 1 1 120px; font-weight: 400; }
 .purge-repo-head b { margin-left: auto; font-family: var(--p-display); }
 .purge-breaks { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--p-warn); overflow-wrap: anywhere; }
-.purge-breaks code { font-family: var(--font-monospace, ui-monospace, Menlo, monospace); font-size: 12px; }
+.purge-breaks code { font-family: var(--font-monospace, Menlo, monospace); font-size: 12px; }
 .purge-sel-gain { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; font-size: 13px; color: rgba(255, 255, 255, .84); }
 .purge-sel-gain b { color: #ffffff; }
 .purge-blind { border-left: 5px solid var(--p-warn); }
 .purge-blind-list { margin: 8px 0 0; font-size: 14px; color: var(--p-text); }
 .purge-blind-do { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 12px; font-size: 14px; }
 .purge-blind-do p { flex: 1 1 260px; margin: 0; color: var(--p-text); }
+
+/* 0.3.0: the treemaps are SVG (src/treemap-chart.js), drawn as the echarts
+   canvas was: labels in sans-serif, a pointer cursor on tiles, and the same
+   tooltip (follows the pointer, kept inside the chart). */
+.purge-chart { position: relative; user-select: none; -webkit-tap-highlight-color: transparent; }
+.purge-tm { display: block; width: 100%; height: 100%; overflow: hidden; }
+.purge-tm .purge-tm-node { cursor: pointer; }
+.purge-tm text { pointer-events: none; user-select: none; white-space: pre; }
+.purge-tip {
+  position: absolute; top: 0; left: 0; z-index: 9999999; display: block; pointer-events: none; will-change: transform;
+  padding: 10px; border: 1px solid var(--p-line); border-radius: 4px; background: var(--p-surface); color: var(--p-text);
+  font: 13px/20px sans-serif; white-space: nowrap; box-shadow: rgba(0, 0, 0, .2) 1px 2px 10px;
+  transform: translate3d(var(--purge-tip-x, 0px), var(--purge-tip-y, 0px), 0);
+  transition: opacity .2s cubic-bezier(.23, 1, .32, 1), visibility .2s cubic-bezier(.23, 1, .32, 1), transform .4s cubic-bezier(.23, 1, .32, 1);
+}
+.purge-tip.is-hidden { opacity: 0; visibility: hidden; }
+.purge-tip-muted { opacity: .7; }

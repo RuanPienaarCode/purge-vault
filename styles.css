@@ -67,13 +67,13 @@
   --ease: cubic-bezier(.22, 1, .36, 1);
   --p-display:
     "Purge Display",
-    var(--font-interface, ui-sans-serif),
+    var(--font-interface, system-ui),
     system-ui,
     -apple-system,
     "Segoe UI",
     sans-serif;
   --p-font:
-    var(--font-interface, ui-sans-serif),
+    var(--font-interface, system-ui),
     system-ui,
     -apple-system,
     "Segoe UI",
@@ -1237,7 +1237,7 @@
   flex: 1 1 200px;
   height: auto;
   font:
-    500 14px/1.3 var(--font-monospace, ui-monospace),
+    500 14px/1.3 var(--font-monospace, SFMono-Regular),
     SFMono-Regular,
     Menlo,
     Consolas,
@@ -1727,7 +1727,7 @@
   margin-top: 4px;
 }
 .purge-cmd code {
-  font-family: var(--font-monospace, ui-monospace, Menlo, monospace);
+  font-family: var(--font-monospace, Menlo, monospace);
   font-size: 12px;
   background: var(--p-review-bg);
   color: var(--p-text);
@@ -2021,7 +2021,7 @@
   overflow-wrap: anywhere;
 }
 .purge-breaks code {
-  font-family: var(--font-monospace, ui-monospace, Menlo, monospace);
+  font-family: var(--font-monospace, Menlo, monospace);
   font-size: 12px;
 }
 .purge-sel-gain {
@@ -2055,4 +2055,52 @@
   flex: 1 1 260px;
   margin: 0;
   color: var(--p-text);
+}
+.purge-chart {
+  position: relative;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.purge-tm {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.purge-tm .purge-tm-node {
+  cursor: pointer;
+}
+.purge-tm text {
+  pointer-events: none;
+  user-select: none;
+  white-space: pre;
+}
+.purge-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 9999999;
+  display: block;
+  pointer-events: none;
+  will-change: transform;
+  padding: 10px;
+  border: 1px solid var(--p-line);
+  border-radius: 4px;
+  background: var(--p-surface);
+  color: var(--p-text);
+  font: 13px/20px sans-serif;
+  white-space: nowrap;
+  box-shadow: rgba(0, 0, 0, .2) 1px 2px 10px;
+  transform: translate3d(var(--purge-tip-x, 0px), var(--purge-tip-y, 0px), 0);
+  transition:
+    opacity .2s cubic-bezier(.23, 1, .32, 1),
+    visibility .2s cubic-bezier(.23, 1, .32, 1),
+    transform .4s cubic-bezier(.23, 1, .32, 1);
+}
+.purge-tip.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+.purge-tip-muted {
+  opacity: .7;
 }
