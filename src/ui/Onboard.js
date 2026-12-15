@@ -10,6 +10,13 @@ import { Logo } from './Logo.js';
 import { Brand, Icon, Sky } from './parts.js';
 import { DiskChips, LowDisk, TrashNote, History } from './cards.js';
 
+/**
+ * @typedef {import('../view.js').PurgeView} View
+ * @typedef {import('../types.js').Place} Place
+ * @typedef {{ places: ReturnType<typeof splitPlaces> | null, other: boolean, text: string, err: string }} OnboardState
+ */
+
+/** @param {{ loc: Place, onPick: (loc: Place) => void, disabled: boolean }} props */
 function Tile({ loc, onPick, disabled }) {
   return h('button', { key: loc.label, type: 'button', class: 'purge-tile', disabled, onClick: () => onPick(loc) },
     h('span', { class: 'purge-tile-ico' }, Icon({ name: iconFor(loc) })),
@@ -19,15 +26,19 @@ function Tile({ loc, onPick, disabled }) {
 }
 
 /** This screen's own state, fresh each time it appears: { places, other, text, err }. */
+/** @returns {OnboardState} */
 export function onboardState() {
   return { places: null, other: false, text: '', err: '' };
 }
 
+/** @param {{ view: View, state: OnboardState }} props */
 export function Onboard({ view, state }) {
   if (!state.places) state.places = splitPlaces(locations());
   const { main, places, code } = state.places;
   const busy = view.trashing;
-  const pick = loc => view.startScan(loc);
+  /** @param {Place} loc */
+  const pick = loc => { void view.startScan(loc); };
+  /** @param {Partial<OnboardState>} patch */
   const set = patch => { Object.assign(state, patch); view.render(); };
 
   const scanOther = () => {
@@ -47,7 +58,7 @@ export function Onboard({ view, state }) {
         h('div', { class: 'purge-hero-tx' },
           h('p', { class: 'purge-kicker purge-d0' }, 'Choose a place'),
           h('h1', { id: 'purge-t-onboard', class: 'purge-d1', 'data-screen-title': true, tabIndex: -1 }, 'What do you want to scan?'),
-          h('p', { class: 'purge-lead purge-d2' }, `Choose a place and Purge starts mapping it. You choose what moves to ${WORDS.theTrash}.`),
+          h('p', { class: 'purge-lead purge-d2' }, 'Choose a place and Purge starts mapping it. You choose what moves to ', WORDS.theTrash, '.'),
           h('div', { class: 'purge-d3' }, DiskChips({ disk: view.disk, used: false })),
           LowDisk({ disk: view.disk })),
         h('div', { class: 'purge-hero-mark purge-d3' }, Logo({ size: 'md' })))),
@@ -71,20 +82,20 @@ export function Onboard({ view, state }) {
             h('span', { class: 'purge-tile-ico' }, Icon({ name: 'folder-open' })),
             h('span', null, h('b', null, 'Other folder…'), h('small', null, 'Scan any folder you choose')))),
         state.other && h('div', { class: 'purge-card purge-other' },
-          h('label', { htmlFor: 'purge-other-path' }, h('b', null, 'Scan a folder'), h('span', { class: 'purge-sub' }, `Paste a folder path, or drag a folder in from ${WORDS.fileManager}.`)),
+          h('label', { htmlFor: 'purge-other-path' }, h('b', null, 'Scan a folder'), h('span', { class: 'purge-sub' }, 'Paste a folder path, or drag a folder in from ', WORDS.fileManager, '.')),
           h('div', { class: 'purge-other-row' },
             h('input', {
               id: 'purge-other-path', type: 'text', autoComplete: 'off', spellCheck: 'false',
               placeholder: PLATFORM === 'win32' ? '~\\Videos' : '~/Videos',
               value: state.text,
-              onInput: e => { state.text = e.target.value; if (state.err) set({ err: '' }); },
-              onKeydown: e => { if (e.key === 'Enter') scanOther(); },
+              onInput: (/** @type {Event} */ e) => { if (e.target instanceof HTMLInputElement) set({ text: e.target.value, err: '' }); },
+              onKeydown: (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Enter') scanOther(); },
               'aria-invalid': state.err ? true : undefined,
               'aria-describedby': state.err ? 'purge-other-err' : undefined,
-              $mount: el => el.focus(),
+              $mount: (/** @type {Element} */ el) => { if (el instanceof HTMLElement) el.focus(); },
             }),
             h('button', { type: 'button', class: 'purge-btn purge-btn-blue', disabled: busy, onClick: scanOther }, 'Scan this folder')),
           state.err && h('p', { id: 'purge-other-err', class: 'purge-err', role: 'alert' }, state.err)),
         History({ view }),
-        h('p', { class: 'purge-foot-note' }, `Items go to ${WORDS.theTrash}. Nothing is deleted outright.`))));
+        h('p', { class: 'purge-foot-note' }, 'Items go to ', WORDS.theTrash, '. Nothing is deleted outright.'))));
 }

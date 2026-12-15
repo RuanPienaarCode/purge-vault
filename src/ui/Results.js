@@ -4,7 +4,7 @@
 
 import path from 'path';
 import { Notice } from 'obsidian';
-import { formatBytes, KIND_LABEL, colorFor, rebuildHint, ago, byRepo, regrows, gainSplit, dockerRawNote } from '../core.js';
+import { formatBytes, KIND_LABEL, colorFor, rebuildHint, ago, byRepo, regrows, gainSplit, dockerRawNote, isTreeNode } from '../core.js';
 import { HOME, PLATFORM, WORDS, tilde, reveal } from '../platform.js';
 import { meterParts, donutGradient } from './model.js';
 import { shareText } from '../drive.js';
@@ -13,33 +13,46 @@ import { Logo } from './Logo.js';
 import { Brand, ChartHost, CheckBox, CountUp, Icon, Sky, plural, vars } from './parts.js';
 import { DiskChips, LowDisk, TrashNote, ScanNote, History, BlindSpot } from './cards.js';
 
+/**
+ * @typedef {import('../view.js').PurgeView} View
+ * @typedef {import('../types.js').TreeNode} TreeNode
+ * @typedef {import('../types.js').Item} ItemT
+ * @typedef {ReturnType<View['groups']>[number]} Group
+ * @typedef {import('./dom.js').VNode} VNode
+ */
+
 const GROUP_LIMIT = 50;
 const REBUILD = /^(npm|cargo|pip|uv|pod|bower|mvn|composer|\.\/gradlew|flutter|swift) /;
 
+/** @type {Record<string, [string, string]>} */
 const BADGE = { safe: ['is-safe', 'Safe to clear'], check: ['is-review', 'Review first'], keep: ['is-keep', 'Kept'] };
 /* Groups listed by the repo each worktree belongs to, with a total per repo. */
 const BY_REPO = new Set(['worktrees', 'worktreesBuildOnly', 'worktreesKept']);
 
 /** A small label on a row: "regrows" on caches, "in use" on rows a program runs from. */
+/** @param {string} kind @param {string} text */
 function Tag(kind, text) {
   return h('span', { class: `purge-tag is-${kind}` }, text);
 }
 
+/** @param {{ label: string }} props */
 function Badge({ label }) {
   const [cls, text] = BADGE[label] || BADGE.check;
   return h('span', { class: `purge-badge ${cls}` }, text);
 }
 
 /** "A", "A and B", "A, B and C". */
+/** @param {string[]} xs */
 function listText(xs) {
   return xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 }
 
 /** A row that is only shown: what it is, why it stays or the command that clears it, and its size. */
+/** @param {{ node: ItemT, color: string, busy?: string | null }} props */
 function InfoRow({ node, color, busy = null }) {
   const b = node.breaks;
   const copy = () => {
-    navigator.clipboard.writeText(node.command).then(() => new Notice('Command copied.'), () => new Notice('Could not copy the command.'));
+    navigator.clipboard.writeText(node.command || '').then(() => new Notice('Command copied.'), () => new Notice('Could not copy the command.'));
   };
   return h('li', { key: node.path || node.name, class: 'purge-row purge-row-info' },
     h('span', { class: 'purge-row-label' },
@@ -50,21 +63,22 @@ function InfoRow({ node, color, busy = null }) {
       b && (b.formulae.length > 0 || b.casks.length > 0 || b.path.length > 0) && h('ul', { class: 'purge-breaks', 'aria-label': 'What would stop working' },
         b.formulae.length > 0 && h('li', null, h('b', null, 'Only here:'), ' ', b.formulae.join(', ')),
         b.casks.length > 0 && h('li', null, h('b', null, 'Casks only here:'), ' ', b.casks.join(', ')),
-        b.path.map(p => h('li', { key: p.entry + p.from }, h('b', null, 'PATH:'), ' ', h('code', null, p.entry), ` (${p.from})`))),
+        b.path.map(p => h('li', { key: p.entry + p.from }, h('b', null, 'PATH:'), ' ', h('code', null, p.entry), ' (', p.from, ')'))),
       node.command && h('span', { class: 'purge-cmd' },
         h('code', null, node.command),
         h('button', { type: 'button', class: 'purge-link', 'aria-label': `Copy the command for ${node.name}`, onClick: copy }, 'Copy'))),
     h('span', { class: 'purge-row-acts' },
-      node.path && h('button', { type: 'button', class: 'purge-link', 'aria-label': `Show ${node.name} in ${WORDS.fileManager}`, onClick: () => reveal(node.path) }, 'Show')),
+      node.path && h('button', { type: 'button', class: 'purge-link', 'aria-label': `Show ${node.name} in ${WORDS.fileManager}`, onClick: () => reveal(node.path || '') }, 'Show')),
     h('span', { class: 'purge-row-size purge-num' }, node.size == null ? 'size unknown' : formatBytes(node.size)));
 }
 
 /** One row: checkbox, name + detail, Open/Map and Show, size. */
+/** @param {{ view: View, node: TreeNode, where?: boolean, drill?: boolean, color?: string | null }} props */
 function Item({ view, node, where = false, drill = false, color = null }) {
   const id = view.nextId();
   const check = view.trashCheck(node);
   const can = !!(node.path && check.ok);
-  const picked = can && view.selected.has(node.path);
+  const picked = can && view.selected.has(node.path || '');
   const detail = [];
   if (where && node.path) detail.push(tilde(path.dirname(node.path)));
   if (node.kind === 'app' && node.lastUsed) detail.push(`opened ${ago(node.lastUsed)}`);
@@ -87,7 +101,7 @@ function Item({ view, node, where = false, drill = false, color = null }) {
       className: node.path ? '' : 'is-hidden',
       disabled: !can,
       checked: picked,
-      onChange: e => view.toggle(node, e.target.checked),
+      onChange: (/** @type {Event} */ e) => { if (e.target instanceof HTMLInputElement) view.toggle(node, e.target.checked); },
     }),
     h('label', { htmlFor: id, class: 'purge-row-label' },
       h('span', { class: 'purge-row-name' }, h('i', { class: 'purge-dot', style: vars({ '--purge-swatch': color || colorFor(node.kind, view.dark) }) }), node.name, again && Tag('regrows', 'regrows')),
@@ -97,11 +111,12 @@ function Item({ view, node, where = false, drill = false, color = null }) {
     h('span', { class: 'purge-row-acts' },
       canDrill && h('button', { type: 'button', class: 'purge-link', 'aria-label': `Open ${node.name} on the disk map`, onClick: () => view.drill(node) }, 'Open'),
       !canDrill && !drill && node.path && node.parent && h('button', { type: 'button', class: 'purge-link', 'aria-label': `Show ${node.name} on the disk map`, onClick: () => view.showOnMap(node) }, 'Map'),
-      node.path && h('button', { type: 'button', class: 'purge-link', 'aria-label': `Show ${node.name} in ${WORDS.fileManager}`, onClick: () => reveal(node.path) }, 'Show')),
+      node.path && h('button', { type: 'button', class: 'purge-link', 'aria-label': `Show ${node.name} in ${WORDS.fileManager}`, onClick: () => reveal(node.path || '') }, 'Show')),
     h('span', { class: 'purge-row-size purge-num' }, formatBytes(node.size)));
 }
 
 /** Why nothing (or less) was offered: what the rules matched in places Purge never moves. */
+/** @param {View} view */
 function blockedLine(view) {
   const b = view.blocked;
   if (!b || !b.count) return '';
@@ -109,6 +124,7 @@ function blockedLine(view) {
   return `${plural(b.count, 'item')} (${formatBytes(b.size)}) ${one ? 'is' : 'are'} in places Purge never moves, such as system folders or this vault, so ${one ? 'it was' : 'they were'} left out.`;
 }
 
+/** @param {{ view: View, found: number, groups: Group[], state: { count?: CountUp | null } }} props */
 function Hero({ view, found, groups, state }) {
   const m = meterParts(view.disk, found);
   const busy = !!view.trashing;
@@ -135,16 +151,17 @@ function Hero({ view, found, groups, state }) {
       h('div', { class: 'purge-hero-mark purge-d3' }, Logo({ size: 'lg' }))),
     h('div', { class: 'purge-hero-foot purge-fade' },
       h('div', { class: 'purge-d4' }, DiskChips({ disk: view.disk, found: m ? found : null })),
-      m && h('div', {
+      m && view.disk && h('div', {
         class: `purge-meter purge-d5${m.low ? ' is-low' : ''}`,
         role: 'img',
-        'aria-label': `Disk: ${formatBytes(view.disk.free)} free of ${formatBytes(view.disk.total)}, ${formatBytes(found)} of the used space found to review`,
+        'aria-label': `Disk: ${formatBytes(view.disk?.free ?? 0)} free of ${formatBytes(view.disk?.total ?? 0)}, ${formatBytes(found)} of the used space found to review`,
         style: vars({ '--purge-used': `${m.rest}%`, '--purge-review': `${m.review}%` }),
       }, h('i', { class: 'purge-meter-used' }), h('i', { class: 'purge-meter-review' })),
       LowDisk({ disk: view.disk })));
 }
 
 /** The whole drive: what was found next to everything else on it. Hidden when the numbers can't be shown truthfully. */
+/** @param {{ view: View }} props */
 function DriveCard({ view }) {
   const d = view.drive();
   if (!d) return null;
@@ -173,6 +190,7 @@ function DriveCard({ view }) {
       key.map(([label, color, cls]) => h('li', { key: label }, h('i', { class: `purge-drive-sw${cls}`, style: vars({ '--cat': color }) }), label))));
 }
 
+/** @param {{ view: View, groups: Group[] }} props */
 function Found({ view, groups }) {
   return h('section', { class: 'purge-card purge-d0', 'aria-labelledby': 'purge-t-found' },
     h('h2', { id: 'purge-t-found' }, 'What was found'),
@@ -187,6 +205,7 @@ function Found({ view, groups }) {
       ]);
 }
 
+/** @param {{ view: View, found: number }} props */
 function Selection({ view, found }) {
   const { count, size } = view.picked();
   if (!count) {
@@ -214,12 +233,13 @@ function Selection({ view, found }) {
         h('span', null, h('b', null, formatBytes(gain.regrows)), ' one-off: caches refill, often within hours'))));
 }
 
+/** @param {{ view: View, groups: Group[], shown: Group | null }} props */
 function Categories({ view, groups, shown }) {
   if (!groups.length) return null;
   return h('div', { class: 'purge-cat-grid purge-d2' },
     groups.map(g => {
-      const k = g.items.filter(n => view.selected.has(n.path)).length;
-      const total = g.items.reduce((s, n) => s + n.size, 0);
+      const k = g.items.filter(n => view.selected.has(n.path || '')).length;
+      const total = g.items.reduce((s, n) => s + (n.size || 0), 0);
       return h('button', { key: g.key, type: 'button', class: 'purge-cat-card', 'aria-pressed': !!(shown && shown.key === g.key), onClick: () => view.goToSection(g.key), style: vars({ '--cat': g.color, '--purge-fill': g.items.length ? k / g.items.length : 0 }) },
         h('span', { class: 'purge-cat-top' }, h('i', { class: 'purge-sw' }), g.title),
         Badge({ label: g.label }),
@@ -229,6 +249,7 @@ function Categories({ view, groups, shown }) {
     }));
 }
 
+/** @param {{ view: View, g: Group | null }} props */
 function Detail({ view, g }) {
   if (!g) return null;
   if (g.info) {
@@ -237,11 +258,11 @@ function Detail({ view, g }) {
         h('h2', { id: 'purge-t-detail' }, h('i', { class: 'purge-sw' }), g.title, Badge({ label: g.label }))),
       h('p', { class: 'purge-sub' }, g.note),
       BY_REPO.has(g.key)
-        ? RepoGroups({ items: g.items, render: n => InfoRow({ node: n, color: g.color, busy: view.inUse.get(n.path) }) })
+        ? RepoGroups({ items: g.items, render: n => InfoRow({ node: n, color: g.color, busy: view.inUse.get(n.path || '') }) })
         : h('ul', { class: 'purge-rows' },
-          g.items.slice(0, GROUP_LIMIT).map(n => InfoRow({ node: n, color: g.color, busy: view.inUse.get(n.path) }))));
+          g.items.slice(0, GROUP_LIMIT).map(n => InfoRow({ node: n, color: g.color, busy: view.inUse.get(n.path || '') }))));
   }
-  const k = g.items.filter(n => view.selected.has(n.path)).length;
+  const k = g.items.filter(n => view.selected.has(n.path || '')).length;
   const rest = g.items.slice(GROUP_LIMIT);
   return h('section', { key: g.key, class: 'purge-card purge-detail purge-d3', style: vars({ '--cat': g.color }), 'aria-labelledby': 'purge-t-detail' },
     h('div', { class: 'purge-detail-head' },
@@ -251,19 +272,20 @@ function Detail({ view, g }) {
           checked: k > 0 && k === g.items.length,
           indeterminate: k > 0 && k < g.items.length,
           disabled: !!view.trashing,
-          onChange: e => view.setGroup(g, e.target.checked),
+          onChange: (/** @type {Event} */ e) => { if (e.target instanceof HTMLInputElement) view.setGroup(g, e.target.checked); },
           'aria-label': `Select everything in ${g.title}`,
         }),
         'Select all')),
     h('p', { class: 'purge-sub' }, g.note, g.busy ? ` ${g.busy} more left out: an app has them open or a running program was started from them.` : ''),
     BY_REPO.has(g.key)
-      ? RepoGroups({ items: g.items, render: n => Item({ view, node: n, color: g.color, where: true }) })
+      ? RepoGroups({ items: g.items, render: n => (isTreeNode(n) ? Item({ view, node: n, color: g.color, where: true }) : null) })
       : h('ul', { class: 'purge-rows' },
-        g.items.slice(0, GROUP_LIMIT).map(n => Item({ view, node: n, color: g.color, where: true }))),
-    rest.length > 0 && h('p', { class: 'purge-more-note' }, `…and ${plural(rest.length, 'smaller one')} (${formatBytes(rest.reduce((a, n) => a + n.size, 0))}). Select all ticks them too.`));
+        g.items.filter(isTreeNode).slice(0, GROUP_LIMIT).map(n => Item({ view, node: n, color: g.color, where: true }))),
+    rest.length > 0 && h('p', { class: 'purge-more-note' }, `…and ${plural(rest.length, 'smaller one')} (${formatBytes(rest.reduce((a, n) => a + (n.size || 0), 0))}). Select all ticks them too.`));
 }
 
 /** Worktree rows under one heading per repo, each with its count and total. */
+/** @param {{ items: ItemT[], render: (n: ItemT) => VNode | null }} props */
 function RepoGroups({ items, render }) {
   return byRepo(items).map(r => h('div', { key: r.repo || 'other', class: 'purge-repo' },
     h('h3', { class: 'purge-repo-head' },
@@ -273,6 +295,7 @@ function RepoGroups({ items, render }) {
     h('ul', { class: 'purge-rows' }, r.items.slice(0, GROUP_LIMIT).map(render))));
 }
 
+/** @param {{ groups: Group[] }} props */
 function EmptyGroups({ groups: all }) {
   const groups = all.filter(g => !g.info); // tools and your data are simply hidden when there is nothing to show
   const none = groups.filter(g => !g.items.length);
@@ -282,6 +305,7 @@ function EmptyGroups({ groups: all }) {
     'Nothing found in ', none.map(g => (g.busy ? `${g.title} (${g.busy} in use, left alone)` : g.title)).join(', '), '.');
 }
 
+/** @param {{ view: View, narrow: boolean }} props */
 function DiskMap({ view, narrow }) {
   const cur = view.current;
   if (!cur) return null;
@@ -311,6 +335,7 @@ function DiskMap({ view, narrow }) {
       kids.map(k => Item({ view, node: k, drill: true }))));
 }
 
+/** @param {{ view: View }} props */
 function Dock({ view }) {
   const { count, size } = view.picked();
   // Only there when it has something to do.
@@ -325,6 +350,7 @@ function Dock({ view }) {
 }
 
 /** `state` is this screen's own, fresh each time it appears (it holds the count-up). */
+/** @param {{ view: View, narrow?: boolean, state: { count?: CountUp | null } }} props */
 export function Results({ view, narrow = false, state }) {
   const all = view.groups();
   const groups = all.filter(g => g.items.length && !g.info);
@@ -332,7 +358,7 @@ export function Results({ view, narrow = false, state }) {
   const shown = view.shownGroup();
   const found = view.foundTotal();
   const denied = (view.stats?.deniedCount || 0) > 0;
-  const shownPicked = shown ? shown.items.filter(n => view.selected.has(n.path)).length : 0;
+  const shownPicked = shown ? shown.items.filter(n => view.selected.has(n.path || '')).length : 0;
   return h('section', { class: 'purge-screen purge-results' },
     Hero({ view, found, groups, state }),
     h('main', { class: 'purge-wrap purge-lift' },

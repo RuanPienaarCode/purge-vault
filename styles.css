@@ -2062,18 +2062,16 @@
   -webkit-tap-highlight-color: transparent;
 }
 .purge-tm {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-}
-.purge-tm .purge-tm-node {
-  cursor: pointer;
-}
-.purge-tm text {
-  pointer-events: none;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--purge-tm-w, 100%);
+  height: var(--purge-tm-h, 100%);
   user-select: none;
-  white-space: pre;
+  -webkit-tap-highlight-color: transparent;
+}
+.purge-tm.is-hover {
+  cursor: pointer;
 }
 .purge-tip {
   position: absolute;
@@ -2100,6 +2098,9 @@
 .purge-tip.is-hidden {
   opacity: 0;
   visibility: hidden;
+}
+.purge-tip.is-new {
+  transition: none;
 }
 .purge-tip-muted {
   opacity: .7;

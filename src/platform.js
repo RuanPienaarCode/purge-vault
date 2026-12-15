@@ -10,12 +10,21 @@ import path from 'path';
 import os from 'os';
 import { execFile } from 'child_process';
 import { shell } from 'electron';
-import { parseLsof, parseMdlsDates, canon, checkTrashable } from './core.js';
+import { parseLsof, parseMdlsDates, canon, checkTrashable, isString } from './core.js';
 import { collectExtras, brewPathHints, parsePs } from './extras.js';
 import { fdaPlaces } from './drive.js';
 import { parseTrashInfo, parseRecycleInfo, pickRecord, maybeTrashInfoFor, maybeRecycleInfoFor } from './formats.js';
 import { procOpenFiles } from './proc.js';
 
+/**
+ * @typedef {import('./types.js').TreeNode} TreeNode
+ * @typedef {import('./types.js').Place} Place
+ * @typedef {import('./types.js').HistoryEntry} HistoryEntry
+ * @typedef {{ trashPath: string | null, info: string | null }} Landing
+ * @typedef {import('child_process').ExecFileOptions} ExecOptions
+ */
+
+/** @type {import('./types.js').PlatformName} */
 export const PLATFORM = Platform.isWin ? 'win32' : Platform.isMacOS ? 'darwin' : 'linux';
 export const HOME = os.homedir();
 export const SEP = path.sep;
@@ -27,33 +36,40 @@ export const WORDS = {
   linux: { trash: 'Trash', theTrash: 'the Trash', fileManager: 'your file manager', machine: 'Whole computer', root: 'This computer', hidden: 'System & other data on this disk', os: 'Linux' },
 }[PLATFORM];
 
+/** Run a command with an argument list; resolves to stdout. @param {string} cmd @param {string[]} args @param {ExecOptions} [opts] @returns {Promise<string>} */
 export function run(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { maxBuffer: 64 * 1024 * 1024, timeout: 60000, windowsHide: true, ...opts }, (err, stdout, stderr) => {
-      if (err && !stdout) { err.stderr = stderr; reject(err); } else resolve(stdout);
+    execFile(cmd, args, { maxBuffer: 64 * 1024 * 1024, timeout: 60000, windowsHide: true, encoding: 'utf8', ...opts }, (err, stdout, stderr) => {
+      if (err && !stdout) reject(withStderr(err, stderr)); else resolve(String(stdout));
     });
   });
 }
 
+/** @param {string[]} lines @param {string[]} args @param {number} [timeout] */
 const osa = (lines, args, timeout = 120000) => run('osascript', [...lines.flatMap(l => ['-e', l]), ...args], { timeout });
 
-/** PowerShell with the script fixed and every value passed through the environment, never pasted into the script. */
+/** PowerShell with the script fixed and every value passed through the environment, never pasted into the script. @param {string} script @param {Record<string, string>} [env] @param {number} [timeout] */
 function powershell(script, env = {}, timeout = 600000) {
   return run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout, env: { ...process.env, ...env } });
 }
 
+/** @param {string} p */
 export function exists(p) { try { fs.lstatSync(p); return true; } catch { return false; } }
+/** @param {string} p @returns {import('fs').Stats | null} */
 export function lstat(p) { try { return fs.lstatSync(p); } catch { return null; } }
+/** @param {string} p */
 export function isDir(p) { try { return fs.statSync(p).isDirectory(); } catch { return false; } }
-/** Where a path really is: its folder's links resolved, the item itself not followed. */
+/** Where a path really is: its folder's links resolved, the item itself not followed. @param {string} p @returns {string | null} */
 export function realPath(p) { try { return path.join(fs.realpathSync.native(path.dirname(p)), path.basename(p)); } catch { return null; } }
-/** Where a path really is, every link resolved, the item itself too. */
+/** Where a path really is, every link resolved, the item itself too. @param {string} p @returns {string | null} */
 export function fullRealPath(p) { try { return fs.realpathSync.native(p); } catch { return null; } }
 
 /* Obsidian installed as a Flatpak sees only its own processes in /proc and a
    private XDG data folder, so open files and the Trash can't be judged. */
 const FLATPAK = PLATFORM === 'linux' && (!!process.env.FLATPAK_ID || exists('/.flatpak-info'));
+/** @param {string | null | undefined} p */
 export function tilde(p) { return p && p.startsWith(HOME) ? '~' + p.slice(HOME.length) : p || ''; }
+/** @param {string} a @param {string} b */
 const same = (a, b) => canon(a, PLATFORM) === canon(b, PLATFORM);
 
 /* --------------------------------------------------------------- places */
@@ -63,7 +79,8 @@ export function cloudFolders() {
   // ~/Dropbox: the older Dropbox app syncs there instead of CloudStorage.
   if (PLATFORM === 'darwin') return [path.join(HOME, 'Library/Mobile Documents'), path.join(HOME, 'Library/CloudStorage'), path.join(HOME, 'Dropbox')];
   if (PLATFORM === 'win32') {
-    const env = [process.env.OneDrive, process.env.OneDriveConsumer, process.env.OneDriveCommercial].filter(Boolean);
+    const env = [process.env.OneDrive, process.env.OneDriveConsumer, process.env.OneDriveCommercial].filter(isString);
+    /** @type {string[]} */
     let named = [];
     try { named = fs.readdirSync(HOME).filter(n => /^OneDrive( - .+)?$|^iCloudDrive$|^Dropbox( \(.+\))?$/.test(n)).map(n => path.join(HOME, n)); } catch { /* none */ }
     return [...new Set([...env, ...named])];
@@ -71,9 +88,11 @@ export function cloudFolders() {
   return [];
 }
 
-/** The scan buttons for this computer. Each { label, roots, hint? }; only folders that exist. */
+/** The scan buttons for this computer. Each { label, roots, hint? }; only folders that exist. @returns {Place[]} */
 export function locations() {
+  /** @param {...string} p */
   const j = (...p) => path.join(HOME, ...p);
+  /** @type {Place[]} */
   let list;
   if (PLATFORM === 'darwin') {
     list = [
@@ -111,7 +130,7 @@ export function locations() {
   return list.filter(l => l.roots.every(isDir));
 }
 
-/** The disk the home folder is on: { total, free, used }. */
+/** The disk the home folder is on: { total, free, used }. @returns {Promise<import('./types.js').DiskInfo>} */
 export async function diskInfo() {
   const where = PLATFORM === 'darwin' ? '/' : PLATFORM === 'win32' ? path.parse(HOME).root : HOME;
   try {
@@ -120,13 +139,14 @@ export async function diskInfo() {
     return { total, free: s.bavail * s.bsize, used: total - s.bavail * s.bsize };
   } catch (e) {
     if (PLATFORM === 'win32') throw e;
-    const cols = (await run('df', ['-k', where])).trim().split('\n').pop().split(/\s+/);
+    const cols = ((await run('df', ['-k', where])).trim().split('\n').pop() || '').split(/\s+/);
     const total = +cols[1] * 1024, free = +cols[3] * 1024;
     return { total, free, used: total - free };
   }
 }
 
 /** Size of a cloud folder without opening its files (`du`), or nothing on Windows, which has no safe way. */
+/** @type {((p: string) => Promise<number>) | null} */
 export const measure = PLATFORM === 'win32' ? null : async p => {
   const out = await run('du', ['-sk', p], { timeout: 20000 });
   return parseInt(out, 10) * 1024 || 0;
@@ -134,6 +154,7 @@ export const measure = PLATFORM === 'win32' ? null : async p => {
 
 /** The Claude Code build the `claude` command runs now, so its version folder is never suggested. */
 export function keepPaths() {
+  /** @type {Set<string>} */
   const keep = new Set();
   for (const bin of ['.local/bin/claude', '.local/bin/claude.exe']) {
     try { keep.add(fs.realpathSync(path.join(HOME, bin))); } catch { /* not installed this way */ }
@@ -141,13 +162,13 @@ export function keepPaths() {
   return keep;
 }
 
-/** macOS only: when each app was last opened, from Spotlight. Sets node.lastUsed. */
+/** macOS only: when each app was last opened, from Spotlight. Sets node.lastUsed. @param {TreeNode[]} apps */
 export async function loadAppDates(apps) {
   if (PLATFORM !== 'darwin' || !apps.length) return false;
   for (let i = 0; i < apps.length; i += 40) {
     const chunk = apps.slice(i, i + 40);
-    const out = await run('mdls', ['-raw', '-name', 'kMDItemLastUsedDate', ...chunk.map(a => a.path)]);
-    parseMdlsDates(out, chunk.length).forEach((t, j) => { chunk[j].lastUsed = t; });
+    const out = await run('mdls', ['-raw', '-name', 'kMDItemLastUsedDate', ...chunk.map(a => a.path || '')]);
+    parseMdlsDates(out, chunk.length).forEach((t, j) => { chunk[j].lastUsed = t ?? undefined; });
   }
   return true;
 }
@@ -161,6 +182,7 @@ export async function loadAppDates(apps) {
  * when the check could not finish (then nothing is moved), or
  * { unsupported: true } on Windows, where Windows itself refuses to move a
  * file that is open and says which app has it.
+ * @returns {Promise<import('./types.js').OpenFiles>}
  */
 export function openFiles() {
   if (PLATFORM === 'win32') return Promise.resolve({ unsupported: true });
@@ -181,14 +203,14 @@ function psList() {
   ]).then(([comm, args]) => parsePs(comm, args), () => null);
 }
 
-/** lsof's list of open files, or null when it could not finish. */
+/** lsof's list of open files, or null when it could not finish. @returns {Promise<import('./types.js').OpenFile[] | null>} */
 function lsofList() {
   return new Promise(resolve => {
     // lsof exits 1 when a few processes can't be read; that list is still whole.
     // A UTF-8 locale makes it print names like "Café" as text, not \xNN bytes.
-    execFile('lsof', ['-nP', '-w', '-Fcn'], { maxBuffer: 512 * 1024 * 1024, timeout: 90000, env: { ...process.env, LC_ALL: 'en_US.UTF-8' } }, (err, stdout) => {
+    execFile('lsof', ['-nP', '-w', '-Fcn'], { maxBuffer: 512 * 1024 * 1024, timeout: 90000, encoding: 'utf8', env: { ...process.env, LC_ALL: 'en_US.UTF-8' } }, (err, stdout) => {
       if (err && (err.killed || err.signal || typeof err.code !== 'number' || err.code > 1 || !stdout)) { resolve(null); return; }
-      resolve(parseLsof(stdout));
+      resolve(parseLsof(String(stdout)));
     });
   });
 }
@@ -200,9 +222,10 @@ function linuxTrashDir() {
   return path.join(process.env.XDG_DATA_HOME || path.join(HOME, '.local/share'), 'Trash');
 }
 
-/** Find where an item just went in the Linux Trash: { trashPath, info } or null. */
+/** Find where an item just went in the Linux Trash: { trashPath, info } or null. @param {string} p @param {number} since @returns {Promise<Landing | null>} */
 async function locateLinux(p, since) {
   const dir = linuxTrashDir();
+  /** @type {string[]} */
   let names;
   const base = path.basename(p);
   try { names = (await fs.promises.readdir(path.join(dir, 'info'))).filter(n => maybeTrashInfoFor(n, base)); } catch { return null; }
@@ -216,15 +239,18 @@ async function locateLinux(p, since) {
   return hit ? { trashPath: path.join(dir, 'files', hit.name), info: path.join(dir, 'info', hit.file) } : null;
 }
 
-/** Find where an item just went in the Windows Recycle Bin: { trashPath ($R…), info ($I…) } or null. */
+/** Find where an item just went in the Windows Recycle Bin: { trashPath ($R…), info ($I…) } or null. @param {string} p @param {number} since @returns {Promise<Landing | null>} */
 async function locateWindows(p, since) {
   const bin = path.join(path.parse(p).root, '$Recycle.Bin');
   const base = path.basename(p);
+  /** @type {string[]} */
   let sids;
   try { sids = await fs.promises.readdir(bin); } catch { return null; }
+  /** @type {{ path: string, size: number, deletedAt: number, dir: string, name: string } | null} */
   let best = null;
   for (const sid of sids) {
     const dir = path.join(bin, sid);
+    /** @type {string[]} */
     let names;
     try { names = (await fs.promises.readdir(dir)).filter(n => maybeRecycleInfoFor(n, base)); } catch { continue; } // another user's
     const records = await Promise.all(names.map(async n => {
@@ -243,6 +269,7 @@ async function locateWindows(p, since) {
  * own dialogs on, so Windows asks before deleting anything too big for the
  * Recycle Bin outright, and says when a file is open. Linux: the desktop's
  * Trash through Electron, which never deletes outright.
+ * @param {string} p @returns {Promise<Landing>}
  */
 export async function trashItem(p) {
   const since = Date.now();
@@ -273,12 +300,12 @@ export async function trashItem(p) {
   return (await locateLinux(p, since)) || { trashPath: null, info: null };
 }
 
-/** Is a Trash copy still there? 'unknown' when the system will not say (no access to the Trash). */
+/** Is a Trash copy still there? 'unknown' when the system will not say (no access to the Trash). @param {string} p */
 export function probeTrash(p) {
-  try { fs.lstatSync(p.replace(/[\\/]$/, '')); return 'present'; } catch (e) { return e && e.code === 'ENOENT' ? 'missing' : 'unknown'; }
+  try { fs.lstatSync(p.replace(/[\\/]$/, '')); return 'present'; } catch (e) { return errorCode(e) === 'ENOENT' ? 'missing' : 'unknown'; }
 }
 
-/** Move a trashed item back to entry.path. The caller has checked nothing is in the way. */
+/** Move a trashed item back to entry.path. The caller has checked nothing is in the way. @param {HistoryEntry} entry @param {string} from */
 export async function restoreItem(entry, from) {
   const dir = path.dirname(entry.path);
   if (!isDir(dir)) await fs.promises.mkdir(dir, { recursive: true });
@@ -317,6 +344,7 @@ export async function emptyTrash() {
   try { await run('gio', ['trash', '--empty'], { timeout: 600000 }); return; } catch (e) { if (FLATPAK) throw e; /* no gio: do what file managers do */ }
   const dir = linuxTrashDir();
   for (const sub of ['files', 'info']) {
+    /** @type {string[]} */
     let names = [];
     try { names = await fs.promises.readdir(path.join(dir, sub)); } catch { continue; }
     for (const n of names) await fs.promises.rm(path.join(dir, sub, n), { recursive: true, force: true });
@@ -324,12 +352,12 @@ export async function emptyTrash() {
   await fs.promises.rm(path.join(dir, 'directorysizes'), { force: true });
 }
 
-/** Show an item in Finder / File Explorer / the file manager. */
+/** Show an item in Finder / File Explorer / the file manager. @param {string} p */
 export function reveal(p) { shell.showItemInFolder(p); }
 
 /** macOS only: the Full Disk Access pane, so Purge can see more. */
 export function openPrivacySettings() {
-  if (PLATFORM === 'darwin') shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles');
+  if (PLATFORM === 'darwin') shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles').catch(() => { /* nothing to open */ });
 }
 
 /* --------------------------------------------------- 0.2.3: past the scan */
@@ -342,16 +370,17 @@ const TOOL_PATH = PLATFORM === 'win32' ? process.env.PATH
  * Run a tool with an argument list (never a shell string). Resolves to
  * stdout, rejects on any non-zero exit, a missing tool or the timeout. Git
  * takes no optional locks, so asking it never blocks your own git.
+ * @param {string} cmd @param {string[]} args @param {number} [timeout] @returns {Promise<string>}
  */
 export function runTool(cmd, args, timeout = 20000) {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { maxBuffer: 16 * 1024 * 1024, timeout, windowsHide: true, env: { ...process.env, PATH: TOOL_PATH, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
-      if (err) { err.stderr = stderr; reject(err); } else resolve(stdout);
+    execFile(cmd, args, { maxBuffer: 16 * 1024 * 1024, timeout, windowsHide: true, encoding: 'utf8', env: { ...process.env, PATH: TOOL_PATH, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
+      if (err) reject(withStderr(err, stderr)); else resolve(String(stdout));
     });
   });
 }
 
-/** After a worktree went to the Trash: let its repo forget it. Never --force. */
+/** After a worktree went to the Trash: let its repo forget it. Never --force. @param {string} repo */
 export function pruneWorktrees(repo) {
   return runTool('git', ['-C', repo, 'worktree', 'prune'], 30000);
 }
@@ -362,6 +391,7 @@ const SHELL_FILES = ['.zshrc', '.zprofile', '.zshenv', '.bash_profile', '.bashrc
 /** Where PATH points into /usr/local/opt or /usr/local/Cellar (macOS): Obsidian's PATH and the shell startup files. */
 async function intelPathHints() {
   if (PLATFORM !== 'darwin' || !(exists('/usr/local/Cellar') || exists('/usr/local/Homebrew'))) return [];
+  /** @type {Array<{ name: string, text: string }>} */
   const files = [];
   for (const n of SHELL_FILES) {
     try { files.push({ name: `~/${n}`, text: await fs.promises.readFile(path.join(HOME, n), 'utf8') }); } catch { /* none */ }
@@ -376,7 +406,8 @@ async function intelPathHints() {
 export async function hasFullDiskAccess() {
   if (PLATFORM !== 'darwin') return null;
   try { await fs.promises.readdir(path.join(HOME, 'Library', 'Safari')); return true; } catch (e) {
-    return e && (e.code === 'EPERM' || e.code === 'EACCES') ? false : null;
+    const code = errorCode(e);
+    return code === 'EPERM' || code === 'EACCES' ? false : null;
   }
 }
 
@@ -392,6 +423,7 @@ export async function blindPlaces() {
 /**
  * What the scan tree can't show (see collectExtras in src/extras.js), with
  * this computer's fs, git, tools and du. Never throws.
+ * @param {{ root: TreeNode | null, roots: string[], days: number, vaultPaths?: string[] }} opts
  */
 export async function loadExtras({ root, roots, days, vaultPaths = [] }) {
   return collectExtras({
@@ -400,4 +432,14 @@ export async function loadExtras({ root, roots, days, vaultPaths = [] }) {
     list: p => fs.promises.readdir(p), pathHints: await intelPathHints().catch(() => []),
     canTrash: p => checkTrashable(p, { home: HOME, vaultPath: vaultPaths, platform: PLATFORM }).ok,
   });
+}
+
+/** A failed command's error, with what it printed on stderr. @param {unknown} err @param {string | Buffer} stderr */
+function withStderr(err, stderr) {
+  return Object.assign(err instanceof Error ? err : new Error(String(err)), { stderr: String(stderr) });
+}
+
+/** The code of a Node error ('ENOENT', 'EPERM'…), or ''. @param {unknown} e */
+function errorCode(e) {
+  return typeof e === 'object' && e !== null && 'code' in e && typeof e.code === 'string' ? e.code : '';
 }

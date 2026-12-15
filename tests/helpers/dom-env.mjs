@@ -2,18 +2,10 @@
    element helpers and globals Purge uses, and the 'obsidian' and 'electron'
    imports pointed at stubs. Import it first, then import src/ dynamically. */
 import { Window } from 'happy-dom';
-import { registerHooks } from 'node:module';
+import { register } from 'node:module';
 
-const stubs = {
-  obsidian: new URL('./obsidian-stub.mjs', import.meta.url).href,
-  electron: new URL('./electron-stub.mjs', import.meta.url).href,
-};
-registerHooks({
-  resolve(spec, ctx, next) {
-    if (stubs[spec]) return { url: stubs[spec], shortCircuit: true };
-    return next(spec, ctx);
-  },
-});
+// module.register (Node 20.6+, so the package's engine floor 20.19 too).
+register('./stub-loader.mjs', import.meta.url);
 
 const win = new Window({ url: 'http://localhost/', width: 1000, height: 900 });
 const doc = win.document;

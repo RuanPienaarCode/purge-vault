@@ -202,8 +202,8 @@ test('widthClass: narrow and tight by pane width', () => {
 
 function resultsView(extra = {}) {
   const groups = [
-    { key: 'cache', title: 'Caches', color: '#0e7a5f', label: 'safe', safe: true, note: 'Caches note.', info: false, busy: 0, items: [{ name: 'a', path: '/u/a', size: 3 * 1024 ** 2, kind: 'cache' }] },
-    { key: 'deps', title: 'Project dependencies', color: '#b45309', label: 'safe', safe: true, note: 'Deps note.', info: false, busy: 0, items: [{ name: 'node_modules', path: '/u/p/node_modules', size: 5 * 1024 ** 2, kind: 'deps' }] },
+    { key: 'cache', title: 'Caches', color: '#0e7a5f', label: 'safe', safe: true, note: 'Caches note.', info: false, busy: 0, items: [{ name: 'a', path: '/u/a', size: 3 * 1024 ** 2, kind: 'cache', isDir: true }] },
+    { key: 'deps', title: 'Project dependencies', color: '#b45309', label: 'safe', safe: true, note: 'Deps note.', info: false, busy: 0, items: [{ name: 'node_modules', path: '/u/p/node_modules', size: 5 * 1024 ** 2, kind: 'deps', isDir: true }] },
   ];
   const v = fakeView({
     root: { name: 'r' }, stats: { label: 'Home', files: 10, ms: 1000, deniedCount: 0 }, lastLoc: { label: 'Home' },

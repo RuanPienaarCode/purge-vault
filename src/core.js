@@ -2,9 +2,15 @@
    covered by tests/core.test.mjs. Paths may be macOS, Linux or Windows ones;
    functions that care take a `platform` ('darwin' | 'linux' | 'win32'). */
 
+/**
+ * @typedef {import('./types.js').TreeNode} TreeNode
+ * @typedef {import('./types.js').PlatformName} PlatformName
+ * @typedef {import('./types.js').HistoryEntry} HistoryEntry
+ */
+
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 
-/** Bytes to a short human size, 1024-based like `du -h` (and Finder's "GB" label). */
+/** Bytes to a short human size, 1024-based like `du -h` (and Finder's "GB" label). @param {number} n */
 export function formatBytes(n) {
   if (!Number.isFinite(n) || n <= 0) return '0 B';
   let i = 0;
@@ -27,6 +33,7 @@ const VM_EXT = new Set(['vmdk', 'qcow2', 'vdi', 'vhd', 'vhdx']);
 /* The project file that must sit beside a dependency or build folder before Purge calls it rebuildable. */
 const PY = ['requirements.txt', 'pyproject.toml', 'Pipfile', 'setup.py', 'uv.lock'];
 const GRADLE = ['build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'];
+/** @type {Record<string, string[]>} */
 const NEEDS = {
   node_modules: ['package.json'], bower_components: ['bower.json', 'package.json'],
   '.next': ['package.json'], '.nuxt': ['package.json'], '.turbo': ['package.json'], '.parcel-cache': ['package.json'],
@@ -37,18 +44,20 @@ const NEEDS = {
 /** File names the scanner notes on each folder, so a manifest is known even after small files are folded away. */
 export const MARKERS = new Set([...Object.values(NEEDS).flat(), 'CACHEDIR.TAG', 'rust-toolchain', 'rust-toolchain.toml']);
 
+/** @type {Record<string, string>} */
 export const KIND_LABEL = {
   folder: 'Folders', app: 'Apps', deps: 'Rebuildable (node_modules…)', build: 'Build output', cache: 'Caches',
   vm: 'VMs & simulators', archive: 'Installers & archives', media: 'Photos, video & audio', file: 'Other files',
   rest: 'Smaller items', unscanned: 'Not scanned',
 };
 
+/** @param {string} name */
 function ext(name) {
   const i = name.lastIndexOf('.');
   return i > 0 ? name.slice(i + 1).toLowerCase() : '';
 }
 
-/** What kind of thing a path is, from its name alone. */
+/** What kind of thing a path is, from its name alone. @param {string} name @param {boolean} isDir */
 export function classify(name, isDir) {
   if (isDir) {
     if (name.endsWith('.app')) return 'app';
@@ -67,11 +76,13 @@ export function classify(name, isDir) {
 }
 
 /** An Android emulator (~/.android/avd/<name>.avd): one device, removed whole or not at all. */
+/** @param {string} name */
 function isEmulator(name) {
   return /\.avd$/i.test(name);
 }
 
 /** A database file, or its -wal/-shm journal: an app's live data, never a "large file" to clear. */
+/** @param {string} name */
 function isDatabase(name) {
   return /\.(sqlite3?|db)(-wal|-shm)?$/i.test(name);
 }
@@ -82,14 +93,17 @@ export const COLLAPSED = new Set(['app', 'deps']);
 /**
  * Keep a folder's biggest children and fold the long tail into one
  * "N smaller items" node, so a scan of a whole home folder stays small in memory.
+ * @param {TreeNode[]} children @param {{ keep?: number, minSize?: number }} [opts]
+ * @returns {TreeNode[]}
  */
 export function pruneChildren(children, { keep = 60, minSize = 1024 * 1024 } = {}) {
   const sorted = children.slice().sort((a, b) => b.size - a.size);
+  /** @type {TreeNode[]} */
   const kept = [];
   let restSize = 0, restCount = 0, restMtime = 0;
   for (const c of sorted) {
     if (kept.length < keep && c.size >= minSize) kept.push(c);
-    else { restSize += c.size; restCount += (c.files || 1); if (c.mtime > restMtime) restMtime = c.mtime; }
+    else { restSize += c.size; restCount += (c.files || 1); if ((c.mtime || 0) > restMtime) restMtime = c.mtime || 0; }
   }
   if (restCount > 0) {
     kept.push({ name: `${restCount.toLocaleString('en-US')} smaller item${restCount === 1 ? '' : 's'}`, path: null, size: restSize, kind: 'rest', isDir: false, files: restCount, mtime: restMtime });
@@ -97,21 +111,28 @@ export function pruneChildren(children, { keep = 60, minSize = 1024 * 1024 } = {
   return kept;
 }
 
-/** Link every node to its parent (non-enumerable, so dumps stay readable). */
+/**
+ * Link every node to its parent (non-enumerable, so dumps stay readable).
+ * @template {TreeNode} N
+ * @param {N} node @param {TreeNode | null} [parent]
+ * @returns {N}
+ */
 export function linkParents(node, parent = null) {
   Object.defineProperty(node, 'parent', { value: parent, writable: true, enumerable: false, configurable: true });
   if (node.children) for (const c of node.children) linkParents(c, node);
   return node;
 }
 
-/** Take a node out of the tree and subtract its size from every ancestor. */
+/** Take a node out of the tree and subtract its size from every ancestor. @param {TreeNode} node */
 export function removeNode(node) {
   const p = node.parent;
   if (!p || !p.children) return false;
   const i = p.children.indexOf(node);
   if (i < 0) return false;
   p.children.splice(i, 1);
-  for (let a = p; a; a = a.parent) {
+  /** @type {TreeNode | null | undefined} */
+  let a = p;
+  for (; a; a = a.parent) {
     a.size -= node.size;
     if (a.files != null) a.files -= (node.files || 1);
   }
@@ -119,7 +140,11 @@ export function removeNode(node) {
   return true;
 }
 
-/** Find a node by path under root (walks only kept children). */
+/**
+ * Find a node by path under root (walks only kept children).
+ * @param {TreeNode | null} root @param {string} path @param {string} [sep]
+ * @returns {TreeNode | null}
+ */
 export function findByPath(root, path, sep = '/') {
   if (!root) return null;
   if (root.path === path) return root;
@@ -133,9 +158,10 @@ export function findByPath(root, path, sep = '/') {
   return null;
 }
 
-/** Drop any path that sits inside another selected path; trashing the parent covers it. */
+/** Drop any path that sits inside another selected path; trashing the parent covers it. @param {string[]} paths @param {string} [sep] */
 export function topLevelPaths(paths, sep = '/') {
   const sorted = [...new Set(paths)].sort();
+  /** @type {string[]} */
   const out = [];
   for (const p of sorted) {
     if (!out.some(q => isUnder(p, q, sep))) out.push(p);
@@ -147,14 +173,16 @@ export function topLevelPaths(paths, sep = '/') {
 
 /* Each computer Purge runs on: its path separator, whether its disk ignores
    letter case (macOS and Windows do by default, Linux does not), and its name. */
+/** @type {Record<PlatformName, { sep: string, caseless: boolean, name: string }>} */
 export const OS = {
   darwin: { sep: '/', caseless: true, name: 'macOS' },
   linux: { sep: '/', caseless: false, name: 'Linux' },
   win32: { sep: '\\', caseless: true, name: 'Windows' },
 };
-const osOf = platform => OS[platform] || OS.linux;
+/** @param {string} platform */
+const osOf = platform => (platform === 'darwin' || platform === 'linux' || platform === 'win32' ? OS[platform] : OS.linux);
 
-/** Join path parts with the platform's separator (no normalising). */
+/** Join path parts with the platform's separator (no normalising). @param {string} platform @param {...string} parts */
 export function joinPath(platform, ...parts) {
   const sep = osOf(platform).sep;
   return parts.filter(Boolean).map((p, i) => (i === 0 ? p.replace(/[\\/]+$/, '') || p : p.replace(/^[\\/]+|[\\/]+$/g, ''))).join(sep);
@@ -165,6 +193,8 @@ export function joinPath(platform, ...parts) {
  * lower case where the disk ignores case, and a drive letter ("c:/…") or
  * server share ("//server/share/…") kept in front on Windows. Returns null for
  * a relative path or one that climbs with "..": those are never trusted.
+ * @param {string | null | undefined} p @param {string} [platform]
+ * @returns {string | null}
  */
 export function canon(p, platform = 'darwin') {
   if (typeof p !== 'string' || !p) return null;
@@ -191,7 +221,7 @@ export function canon(p, platform = 'darwin') {
   return osOf(platform).caseless ? out.toLowerCase() : out;
 }
 
-/** Is canonical path p the same as, or inside, canonical path root? */
+/** Is canonical path p the same as, or inside, canonical path root? @param {string} p @param {string} root */
 function inside(p, root) {
   return p === root || p.startsWith(root.endsWith('/') ? root : root + '/');
 }
@@ -199,10 +229,11 @@ function inside(p, root) {
 /**
  * The paths a scan must not open: every cloud folder, plus each scan root
  * that sits inside one (that root is then measured, never walked).
+ * @param {string[]} roots @param {string[]} clouds @param {string} [platform]
  */
 export function cloudSkips(roots, clouds, platform = 'darwin') {
   const out = new Set(clouds);
-  const cs = clouds.map(c => canon(c, platform)).filter(Boolean);
+  const cs = clouds.map(c => canon(c, platform)).filter(isString);
   for (const r of roots) {
     const p = canon(r, platform);
     if (p && cs.some(c => inside(p, c))) out.add(r);
@@ -210,7 +241,13 @@ export function cloudSkips(roots, clouds, platform = 'darwin') {
   return out;
 }
 
-/** Is native path p inside (or equal to) native path q, for a separator? */
+/** A type guard for filter(). @param {unknown} v @returns {v is string} */
+export function isString(v) { return typeof v === 'string'; }
+
+/** A scanned node (or one Purge built like one), not a shown-only row. @param {import('./types.js').Item} v @returns {v is TreeNode} */
+export function isTreeNode(v) { return typeof v.size === 'number' && typeof v.kind === 'string' && typeof v.isDir === 'boolean'; }
+
+/** Is native path p inside (or equal to) native path q, for a separator? @param {string} p @param {string} q @param {string} [sep] */
 export function isUnder(p, q, sep = '/') {
   if (p === q) return true;
   return p.startsWith(q.endsWith(sep) ? q : q + sep);
@@ -228,10 +265,16 @@ const CACHE_NAMES = new Set([...CACHE].map(n => n.toLowerCase()));
  * `warn`: may go, with a caution shown when it is picked.
  */
 /* ~/.claude holds Claude Code's settings and keys; only old session transcripts in it may go (see isTranscript). */
+/** @typedef {{ p: string, why: string, except?: string, caches?: boolean }} Rule */
+/** @typedef {{ home: string, vaultPath?: string | null | Array<string | null | undefined>, platform?: string }} SafetyContext */
+/** @typedef {{ repo: string | null, name: string, count: number, size: number, items: import('./types.js').Item[] }} RepoGroup */
+/** @type {Rule} */
 const CLAUDE = { p: '.claude', why: 'secrets', except: 'transcripts' };
 /* Look like caches, but hold installed programs: uv's tool CLIs and the Node pnpm installed (pnpm env). */
+/** @param {string[]} list @returns {Rule[]} */
 const tools = list => list.map(p => ({ p, why: 'tools' }));
 
+/** @type {Record<PlatformName, { own: string[], keep: Rule[], warn: Rule[] }>} */
 const RULES = {
   darwin: {
     own: ['Desktop', 'Documents', 'Downloads', 'Pictures', 'Movies', 'Music', 'Library', 'Public', 'Applications', 'Library/Application Support',
@@ -290,6 +333,7 @@ const RULES = {
   },
 };
 
+/** @type {Record<string, (os: string) => string>} */
 const REASON = {
   secrets: () => 'Holds passwords, keys, mail or settings.',
   os: os => `${os} keeps its own data here.`,
@@ -298,6 +342,7 @@ const REASON = {
   obsidian: () => 'Obsidian keeps its own settings and vault list here.',
   tools: () => 'Installed programs (uv tools or the Node.js pnpm installed), not a cache. Uninstall them with their own tool.',
 };
+/** @type {Record<string, string>} */
 const WARN = {
   cloud: 'Cloud file: removing it here removes it from your other devices too.',
   app: 'App data: the app forgets what was stored here.',
@@ -308,6 +353,7 @@ const WARN = {
  * Is canonical p, inside canonical ~/.claude, a session transcript: a file
  * or session folder inside one project of ~/.claude/projects, never the
  * project's memory folder or anything in it, never a whole project.
+ * @param {string} p @param {string} claude
  */
 function isTranscript(p, claude) {
   if (!inside(p, claude) || p === claude) return false;
@@ -315,13 +361,13 @@ function isTranscript(p, claude) {
   return rel[0] === 'projects' && rel.length >= 3 && !rel.slice(2).includes('memory');
 }
 
-/** Is native path p an old-transcript candidate under home's ~/.claude/projects? */
+/** Is native path p an old-transcript candidate under home's ~/.claude/projects? @param {string} p @param {string} home @param {string} [platform] */
 export function isTranscriptPath(p, home, platform = 'darwin') {
   const c = canon(p, platform), claude = canon(joinPath(platform, home, '.claude'), platform);
   return !!(c && claude && isTranscript(c, claude));
 }
 
-/** Is the part of p below a protected folder a cache, or an editor's old workspace record? Those may go. */
+/** Is the part of p below a protected folder a cache, or an editor's old workspace record? Those may go. @param {string} p @param {string} root */
 function cacheInside(p, root) {
   const rel = p.slice(root.length + 1).toLowerCase().split('/');
   if (rel.some(seg => CACHE_NAMES.has(seg))) return true;
@@ -336,11 +382,14 @@ function cacheInside(p, root) {
  * 'darwin', 'win32' or 'linux' (default 'darwin'). Blocks the system, the
  * home folder's own standard folders, secrets, the vault, anything inside it
  * and anything holding it. Matching ignores case where the disk does.
+ * @param {string | null | undefined} path
+ * @param {SafetyContext} ctx
+ * @returns {{ ok: boolean, reason?: string, warn?: string }}
  */
 export function checkTrashable(path, ctx) {
   const platform = ctx.platform || 'darwin';
   const { name: osName } = osOf(platform);
-  const rules = RULES[platform] || RULES.linux;
+  const rules = platform === 'darwin' || platform === 'win32' ? RULES[platform] : RULES.linux;
   const p = canon(path, platform);
   const home = canon(ctx.home, platform);
   if (!p || !home) return { ok: false, reason: 'Not a full path.' };
@@ -367,12 +416,14 @@ export function checkTrashable(path, ctx) {
   if (!inside(p, home)) return { ok: false, reason: 'Outside your home folder.' };
   if (p === home) return { ok: false, reason: 'That is your whole home folder.' };
 
+  /** @param {string} rel */
   const at = rel => canon(`${ctx.home}/${rel}`, platform);
   if (rules.own.some(o => p === at(o))) return { ok: false, reason: `A standard ${osName} folder. Pick what is inside it instead.` };
   if (platform === 'win32' && /^ntuser\.|^usrclass\./.test(p.slice(home.length + 1))) return { ok: false, reason: 'Windows keeps your account settings here.' };
 
   for (const k of rules.keep) {
     const root = at(k.p);
+    if (!root) continue;
     if (inside(root, p) && root !== p) return { ok: false, reason: `Holds something Purge protects (${k.p.replace(/\//g, osOf(platform).sep)}). Pick what is inside it instead.` };
     if (!inside(p, root)) continue;
     if (k.caches && p !== root && cacheInside(p, root)) continue;
@@ -380,7 +431,7 @@ export function checkTrashable(path, ctx) {
     return { ok: false, reason: REASON[k.why](osName) };
   }
 
-  const vaults = (Array.isArray(ctx.vaultPath) ? ctx.vaultPath : [ctx.vaultPath]).map(v => canon(v || '', platform)).filter(Boolean);
+  const vaults = (Array.isArray(ctx.vaultPath) ? ctx.vaultPath : [ctx.vaultPath]).map(v => canon(v || '', platform)).filter(isString);
   for (const vault of vaults) {
     if (inside(vault, p)) return { ok: false, reason: 'Your Obsidian vault lives here.' };
     if (inside(p, vault)) return { ok: false, reason: 'Inside your Obsidian vault. Remove notes and attachments in Obsidian instead.' };
@@ -389,7 +440,7 @@ export function checkTrashable(path, ctx) {
   if (/\/photos library\.photoslibrary(\/|$)/.test(p)) return { ok: false, reason: 'Delete photos inside the Photos app instead.' };
   for (const w of rules.warn) {
     const root = at(w.p);
-    if (!inside(p, root)) continue;
+    if (!root || !inside(p, root)) continue;
     if (w.why === 'app' && cacheInside(p, root)) break; // a cache: nothing the app keeps
     return { ok: true, warn: WARN[w.why] };
   }
@@ -406,6 +457,8 @@ const DAY = 86400000;
  * for information only, never ticked or moved from Purge (a tool's own
  * command, or your own data). only: the one platform it applies to.
  */
+/** @typedef {{ title: string, label: string, color: string, note: string, info?: boolean, only?: string, safe?: boolean }} Group */
+/** @type {Record<string, Group>} */
 export const GROUPS = {
   cache: { title: 'Caches', label: 'safe', color: 'cache', note: 'Apps and tools rebuild caches on their own (npm, pnpm, uv, Cargo and the rest of ~/.cache included). Quit the app first for the cleanest result.' },
   deps: { title: 'Project dependencies', label: 'safe', color: 'deps', note: 'Folders such as node_modules, .venv and Pods in your own projects untouched for 30+ days, git worktrees in ~/.t3 and ~/orca included. Each row names the command that brings it back.' },
@@ -426,17 +479,18 @@ export const GROUPS = {
 };
 for (const g of Object.values(GROUPS)) g.safe = g.label === 'safe';
 
-/** The groups that apply on a platform (old apps need macOS's last-opened dates). */
+/** The groups that apply on a platform (old apps need macOS's last-opened dates). @param {string} platform */
 export function groupsFor(platform) {
   return Object.keys(GROUPS).filter(k => !GROUPS[k].only || GROUPS[k].only === platform);
 }
 
 const EDITORS = ['Code', 'Code - Insiders', 'Cursor', 'VSCodium', 'Windsurf'];
 
-/** Where each platform keeps the folders the suggestion rules look for, inside home. */
+/** Where each platform keeps the folders the suggestion rules look for, inside home. @param {string} platform @param {string} home */
 function places(platform, home) {
+  /** @param {...string} parts */
   const j = (...parts) => joinPath(platform, home, ...parts);
-  const editorRoot = { darwin: ['Library', 'Application Support'], linux: ['.config'], win32: ['AppData', 'Roaming'] }[platform] || ['.config'];
+  const editorRoot = platform === 'darwin' ? ['Library', 'Application Support'] : platform === 'win32' ? ['AppData', 'Roaming'] : ['.config'];
   return {
     downloads: j('Downloads'),
     claudeVersions: j('.local', 'share', 'claude', 'versions'),
@@ -466,23 +520,29 @@ function places(platform, home) {
  * opts.keep: paths never to suggest (the Claude Code version in use).
  * opts.canTrash(node): false for a protected folder, which is then looked
  * inside instead of offered (so ~/Library/Caches lists the caches in it).
+ * @param {TreeNode | null} root
+ * @param {{ now?: number, home?: string, platform?: string, min?: number, keep?: Set<string>, canTrash?: (n: TreeNode) => boolean }} [opts]
+ * @returns {Record<string, TreeNode[]>}
  */
 export function findSuggestions(root, { now = Date.now(), home = '', platform = 'darwin', min = 50 * 1024 * 1024, keep = new Set(), canTrash = () => true } = {}) {
+  /** @type {Record<string, TreeNode[]>} */
   const out = Object.fromEntries(groupsFor(platform).map(k => [k, []]));
   const caseless = osOf(platform).caseless;
-  const key = p => (p && caseless ? p.toLowerCase() : p);
-  const at = home ? places(platform, home) : {};
+  /** @param {string} p */
+  const key = p => (caseless ? p.toLowerCase() : p);
+  const at = home ? places(platform, home) : null;
+  /** @param {string | null | undefined} p */
   const one = p => (p ? key(p) : null);
-  const downloads = one(at.downloads), claudeVersions = one(at.claudeVersions), logs = one(at.logs);
-  const cargoBuild = one(at.cargoBuild), userCaches = one(at.userCaches), temp = one(at.temp);
-  const workspaces = new Set((at.workspaces || []).map(key));
-  const reinstallOnly = new Set((at.reinstallOnly || []).map(key));
-  const containers = new Set((at.containers || []).map(key)), dotCache = one(at.dotCache);
-  const caches = new Set((at.caches || []).map(key));
+  const downloads = one(at?.downloads), claudeVersions = one(at?.claudeVersions), logs = one(at?.logs);
+  const cargoBuild = one(at?.cargoBuild), userCaches = one(at?.userCaches), temp = one(at?.temp);
+  const workspaces = new Set((at?.workspaces || []).map(key));
+  const reinstallOnly = new Set((at?.reinstallOnly || []).map(key));
+  const containers = new Set((at?.containers || []).map(key)), dotCache = one(at?.dotCache);
+  const caches = new Set((at?.caches || []).map(key));
   const homeDot = home ? key(home + osOf(platform).sep + '.') : null;
   const applications = platform === 'darwin' ? '/applications/' : null;
+  /** @param {TreeNode} node */
   const visit = node => {
-    if (!node) return;
     if (!node.path) { // virtual "This Mac" root, or a folded "smaller items" node
       if (node.children) for (const c of node.children) visit(c);
       return;
@@ -492,8 +552,9 @@ export function findSuggestions(root, { now = Date.now(), home = '', platform = 
       if (node.children) for (const c of node.children) visit(c);
       return;
     }
-    const parent = key(node.parent && node.parent.path);
+    const parent = one(node.parent && node.parent.path);
     const idle = node.mtime ? now - node.mtime : Infinity;
+    /** @type {string | null} */
     let hit = null;
     if (keep.has(node.path)) hit = null;
     else if (parent && parent === claudeVersions && node.size >= 20 * 1024 * 1024 && !isNewestSibling(node)) hit = 'leftovers';
@@ -516,12 +577,12 @@ export function findSuggestions(root, { now = Date.now(), home = '', platform = 
     if (node.isDir && isEmulator(node.name)) return; // never its disk images one by one
     if (node.children) for (const c of node.children) visit(c);
   };
-  visit(root);
+  if (root) visit(root);
   for (const k of Object.keys(out)) out[k].sort((a, b) => b.size - a.size);
   return out;
 }
 
-/** Did a scan of these roots cover native path p (p is a root or inside one)? */
+/** Did a scan of these roots cover native path p (p is a root or inside one)? @param {string[] | null | undefined} roots @param {string} p @param {string} [platform] */
 export function inScan(roots, p, platform = 'darwin') {
   const c = canon(p, platform);
   return !!c && (roots || []).some(r => { const q = canon(r, platform); return !!q && inside(c, q); });
@@ -531,18 +592,22 @@ export function inScan(roots, p, platform = 'darwin') {
  * Worktree rows by the repo they belong to, biggest repo first, biggest
  * worktree first inside each: [{ repo, name, count, size, items }]. Rows
  * with no known repo go last, as "Other".
+ * @param {import('./types.js').Item[] | null | undefined} items
+ * @returns {RepoGroup[]}
  */
 export function byRepo(items) {
+  /** @type {Map<string, RepoGroup>} */
   const map = new Map();
   for (const it of items || []) {
     const k = it.repo || '';
-    if (!map.has(k)) map.set(k, { repo: it.repo || null, name: it.repo ? it.repo.split(/[\\/]/).filter(Boolean).pop() : 'Other', count: 0, size: 0, items: [] });
+    if (!map.has(k)) map.set(k, { repo: it.repo || null, name: (it.repo && it.repo.split(/[\\/]/).filter(Boolean).pop()) || 'Other', count: 0, size: 0, items: [] });
     const g = map.get(k);
+    if (!g) continue;
     g.count++; g.size += it.size || 0; g.items.push(it);
   }
   const out = [...map.values()];
   for (const g of out) g.items.sort((a, b) => (b.size || 0) - (a.size || 0));
-  return out.sort((a, b) => (!a.repo - !b.repo) || b.size - a.size);
+  return out.sort((a, b) => (Number(!a.repo) - Number(!b.repo)) || b.size - a.size);
 }
 
 /**
@@ -550,22 +615,23 @@ export function byRepo(items) {
  * apps' caches, ~/.cache, temporary files), often within hours, so clearing
  * them is a one-off gain. Dependencies of idle projects, transcripts,
  * installers and the rest stay gone: a lasting gain.
+ * @param {TreeNode | null | undefined} node @param {string} [home] @param {string} [platform]
  */
 export function regrows(node, home = '', platform = 'darwin') {
   if (!node || !node.path) return false;
   if (node.kind === 'cache') return true;
   const p = canon(node.path, platform);
   if (!p) return false;
-  const at = home ? places(platform, home) : {};
-  const roots = [at.userCaches, at.dotCache, at.temp, home && joinPath(platform, home, '.npm'), ...(at.caches || [])]
-    .filter(Boolean).map(r => canon(r, platform)).filter(Boolean);
+  const at = home ? places(platform, home) : null;
+  const roots = [at?.userCaches, at?.dotCache, at?.temp, home ? joinPath(platform, home, '.npm') : null, ...(at?.caches || [])]
+    .filter(isString).map(r => canon(r, platform)).filter(isString);
   if (roots.some(r => p !== r && inside(p, r)) || roots.includes(p)) return true;
   const h = canon(home, platform);
   const rel = h && inside(p, h) ? p.slice(h.length + 1) : p;
   return rel.split('/').some(seg => CACHE_NAMES.has(seg.toLowerCase()));
 }
 
-/** What clearing these nodes gains for good, and what refills: { lasting, regrows } in bytes. */
+/** What clearing these nodes gains for good, and what refills: { lasting, regrows } in bytes. @param {TreeNode[] | null | undefined} nodes @param {string} [home] @param {string} [platform] */
 export function gainSplit(nodes, home = '', platform = 'darwin') {
   let lasting = 0, again = 0;
   for (const n of nodes || []) { if (regrows(n, home, platform)) again += n.size || 0; else lasting += n.size || 0; }
@@ -576,10 +642,11 @@ export function gainSplit(nodes, home = '', platform = 'darwin') {
  * Docker Desktop's disk image is sparse: the length Docker reports (its
  * most) is far bigger than what the disk holds. Purge counts the blocks on
  * disk; this says so, and how the space really comes back. '' for anything else.
+ * @param {TreeNode | null | undefined} node
  */
 export function dockerRawNote(node) {
   if (!node || node.name !== 'Docker.raw') return '';
-  const shown = node.apparent > node.size ? ` (Docker reports ${formatBytes(node.apparent)}, its most)` : '';
+  const shown = node.apparent && node.apparent > node.size ? ` (Docker reports ${formatBytes(node.apparent)}, its most)` : '';
   return `Takes ${formatBytes(node.size)} on disk${shown}. After a docker prune it shrinks slowly: restart Docker Desktop to give the space back to macOS.`;
 }
 
@@ -589,8 +656,11 @@ export function dockerRawNote(node) {
  * …/Onlook Studio/mcp-bridge.mjs. procs: [{ pid, app, line }]. Returns
  * Map path -> "app (pid N)". Only a path followed by "/" or ending the line
  * counts, so "Onlook" never matches "Onlook Studio".
+ * @param {Array<string | null>} paths @param {import('./types.js').Proc[] | null | undefined} procs
+ * @returns {Map<string, string>}
  */
 export function commandUsers(paths, procs) {
+  /** @type {Map<string, string>} */
   const found = new Map();
   if (!procs || !procs.length) return found;
   for (const p of paths || []) {
@@ -609,7 +679,7 @@ export function commandUsers(paths, procs) {
   return found;
 }
 
-/** Where git worktrees made by t3 and Orca live, inside home. (Repos' own .claude/worktrees are found by the scan.) */
+/** Where git worktrees made by t3 and Orca live, inside home. (Repos' own .claude/worktrees are found by the scan.) @param {string} home @param {string} [platform] */
 export function worktreeContainers(home, platform = 'darwin') {
   return [joinPath(platform, home, '.t3', 'worktrees'), joinPath(platform, home, 'orca', 'workspaces')];
 }
@@ -619,10 +689,13 @@ export function worktreeContainers(home, platform = 'darwin') {
  * the scan's suggestions. A scan suggestion inside an item extras offers
  * (node_modules in a finished worktree) is dropped: the bigger item holds it.
  * Info groups hide nothing. Returns a new { key: [node…] }, biggest first.
+ * @param {Record<string, import('./types.js').Item[]>} found @param {Record<string, import('./types.js').Item[]>} [extras] @param {string} [platform]
+ * @returns {Record<string, import('./types.js').Item[]>}
  */
 export function mergeExtras(found, extras = {}, platform = 'darwin') {
   const covers = Object.entries(extras).filter(([k]) => !(GROUPS[k] && GROUPS[k].info))
-    .flatMap(([, list]) => list).map(n => canon(n.path, platform)).filter(Boolean);
+    .flatMap(([, list]) => list).map(n => canon(n.path, platform)).filter(isString);
+  /** @type {Record<string, import('./types.js').Item[]>} */
   const out = {};
   for (const k of new Set([...Object.keys(found), ...Object.keys(extras)])) {
     const kept = (found[k] || []).filter(n => { const p = canon(n.path, platform); return !p || !covers.some(c => inside(p, c)); });
@@ -631,6 +704,7 @@ export function mergeExtras(found, extras = {}, platform = 'darwin') {
   return out;
 }
 
+/** @param {TreeNode} node @param {string} name */
 function hasMarker(node, name) {
   return !!(node.markers && node.markers.includes(name));
 }
@@ -638,11 +712,13 @@ function hasMarker(node, name) {
 /** Dot-folders in home that hold your own projects (t3's git worktrees), not an app's data. */
 const PROJECT_DOT_FOLDERS = ['.t3'];
 
+/** @param {TreeNode} node */
 function isNewestSibling(node) {
-  return !node.parent.children.some(c => c !== node && c.path && c.mtime > node.mtime);
+  return !(node.parent?.children || []).some(c => c !== node && c.path && (c.mtime || 0) > (node.mtime || 0));
 }
 
 /** node_modules of a global npm/nvm install (…/lib/node_modules, %APPDATA%\npm\node_modules), not a project's. */
+/** @param {string} p */
 export function isGlobalInstall(p) {
   return /[\\/]lib[\\/]node_modules$/.test(p) || /[\\/]npm[\\/]node_modules$/i.test(p)
     || /[\\/](\.nvm|nvm|\.volta|\.fnm|\.npm-global|\.npm-packages|\.bun|\.yarn|yarn[\\/]global|pnpm[\\/]global)[\\/]/i.test(p);
@@ -654,9 +730,11 @@ export function isGlobalInstall(p) {
  * Cargo.toml for target…), and not belong to an app or tool: nothing in an
  * editor's extensions, a plugin folder, ~/Library or AppData (except Xcode's
  * DerivedData) or a dot-folder in your home folder.
+ * @param {TreeNode} node @param {string} [home] @param {string} [platform]
  */
 export function isProjectFolder(node, home = '', platform = 'darwin') {
   const p = node.path;
+  if (!p) return false;
   if (node.name === 'DerivedData') return true; // Xcode's own build cache; Xcode remakes it
   if (isGlobalInstall(p)) return false;
   if (/[\\/](extensions|plugins|addons|Library|AppData)[\\/]/.test(p)) return false;
@@ -668,7 +746,7 @@ export function isProjectFolder(node, home = '', platform = 'darwin') {
   return !!(needs && have && needs.some(m => have.includes(m)));
 }
 
-/** The command that brings a dependency or build folder back, or ''. */
+/** The command that brings a dependency or build folder back, or ''. @param {TreeNode} node @param {string} [home] @param {string} [platform] */
 export function rebuildHint(node, home = '', platform = 'darwin') {
   const have = (node.parent && node.parent.markers) || [];
   if (home && node.parent && node.parent.path === joinPath(platform, home, '.cargo', 'build')) return 'cargo build';
@@ -689,20 +767,21 @@ export function rebuildHint(node, home = '', platform = 'darwin') {
   }
 }
 
-/** How long since anything else in a dependency folder's project changed. */
+/** How long since anything else in a dependency folder's project changed. @param {TreeNode} node @param {number} [now] */
 export function projectIdle(node, now = Date.now()) {
   const p = node.parent;
   if (!p || !p.children) return Infinity;
   let newest = 0;
-  for (const c of p.children) if (c !== node && c.kind !== 'deps' && c.mtime > newest) newest = c.mtime;
+  for (const c of p.children) if (c !== node && c.kind !== 'deps' && (c.mtime || 0) > newest) newest = c.mtime || 0;
   return newest ? now - newest : Infinity;
 }
 
 /* ----------------------------------------------------------------- in use */
 
-/** lsof writes bytes it can't print as \xNN; turn those back into UTF-8 text. */
+/** lsof writes bytes it can't print as \xNN; turn those back into UTF-8 text. @param {string} s */
 export function decodeLsof(s) {
   if (!s.includes('\\x')) return s;
+  /** @type {number[]} */
   const bytes = [];
   for (let i = 0; i < s.length; i++) {
     const m = s[i] === '\\' && /^x[0-9a-fA-F]{2}$/.test(s.slice(i + 1, i + 4));
@@ -711,8 +790,9 @@ export function decodeLsof(s) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(bytes)); } catch { return s; }
 }
 
-/** Parse `lsof -nP -w -Fcn` into [{ path, app }]. */
+/** Parse `lsof -nP -w -Fcn` into [{ path, app }]. @param {string} stdout @returns {import('./types.js').OpenFile[]} */
 export function parseLsof(stdout) {
+  /** @type {import('./types.js').OpenFile[]} */
   const out = [];
   let app = '';
   for (const line of String(stdout).split('\n')) {
@@ -722,8 +802,13 @@ export function parseLsof(stdout) {
   return out;
 }
 
-/** For each candidate path, the app holding a file inside it (or the path itself), else nothing. */
+/**
+ * For each candidate path, the app holding a file inside it (or the path itself), else nothing.
+ * @param {string[]} paths @param {import('./types.js').OpenFile[] | null | undefined} open
+ * @returns {Map<string, string>}
+ */
 export function inUseBy(paths, open) {
+  /** @type {Map<string, string>} */
   const found = new Map();
   if (!open || !open.length) return found;
   const sorted = open.slice().sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -744,6 +829,7 @@ export function inUseBy(paths, open) {
 /**
  * Before a Trash run: the reason nothing at all may move (the open-files
  * check failed or never answered), else null.
+ * @param {import('./types.js').OpenFiles | null | undefined} open
  */
 export function trashHalt(open) {
   if (!open) return 'could not check which files apps have open, so nothing was moved. Try again in a moment.';
@@ -756,10 +842,13 @@ export function trashHalt(open) {
  * why is 'locked' (protected), 'busy' (an app has it open), 'gone' or 'link'.
  * check(node) is the safety check, busy the in-use map for this run,
  * stat(path) an lstat that returns null when nothing is there.
+ * @param {TreeNode} node
+ * @param {{ check: (n: TreeNode) => { ok: boolean, reason?: string }, busy?: Map<string, string> | null, stat: (p: string) => import('fs').Stats | null }} opts
+ * @returns {{ st: import('fs').Stats, error?: undefined, why?: undefined } | { st?: undefined, error: string, why: 'locked' | 'busy' | 'gone' | 'link' }}
  */
 export function trashStep(node, { check, busy, stat }) {
   const c = check(node);
-  if (!c.ok) return { error: c.reason, why: 'locked' };
+  if (!c.ok || !node.path) return { error: c.reason || 'Not a single item.', why: 'locked' };
   if (busy && busy.has(node.path)) return { error: `in use by ${busy.get(node.path)}`, why: 'busy' };
   const st = stat(node.path);
   if (!st) return { error: 'already gone', why: 'gone' };
@@ -774,6 +863,7 @@ export function trashStep(node, { check, busy, stat }) {
  * another computer's entries point at a Trash this one can't see; those are
  * neither shown nor checked here. Entries saved before computers were
  * recorded count as this computer's.
+ * @param {HistoryEntry[]} history @param {string | null | undefined} device
  */
 export function ownHistory(history, device) {
   return history.filter(e => !e.device || !device || e.device === device);
@@ -785,20 +875,28 @@ export function ownHistory(history, device) {
  * 'unknown' (no access); only 'missing' drops an entry. Entries with no
  * known Trash copy are kept for 30 days. Another computer's entries
  * (device set and not this one) are kept untouched.
+ * @param {HistoryEntry[]} history @param {(trashPath: string) => string} probe @param {number} [now] @param {string | null} [device]
  */
 export function liveHistory(history, probe, now = Date.now(), device = null) {
   const mine = new Set(ownHistory(history, device));
   return history.filter(e => !mine.has(e) || (e.trashPath ? probe(e.trashPath) !== 'missing' : now - e.at < 30 * DAY));
 }
 
-/** History as saved: no in-flight fields like busy or error. */
+/** History as saved: no in-flight fields like busy or error. @param {HistoryEntry[]} history @returns {HistoryEntry[]} */
 export function storableHistory(history) {
-  return history.map(({ busy, error, ...e }) => e);
+  return history.map(e => {
+    /** @type {HistoryEntry} */
+    const out = { ...e };
+    delete out.busy;
+    delete out.error;
+    return out;
+  });
 }
 
 /**
  * Is the thing now at the Trash path the one Purge put there? Compares the
  * file identity saved at trash time; old entries without one pass.
+ * @param {HistoryEntry} entry @param {{ ino: number, dev: number } | null | undefined} st
  */
 export function sameItem(entry, st) {
   if (!st) return false;
@@ -811,32 +909,35 @@ export function sameItem(entry, st) {
 /* Night-sky palette: brand blue for folders, deep tones in light themes
    (white text), lifted pastels in dark themes (dark text). Index by kind.
    src/styles.css mirrors these as --c-* for swatches and the logo. */
+/** @type {{ light: Record<string, string>, dark: Record<string, string> }} */
 export const PALETTE = {
   light: { folder: '#0077c0', app: '#6b46c1', deps: '#b45309', build: '#1d3b64', leftovers: '#8a6d00', cache: '#0e7a5f', vm: '#be185d', archive: '#c2410c', media: '#4f46e5', file: '#5a6a81', rest: '#c9d3df', unscanned: '#b3bfcd', staying: '#c9d3df', worktree: '#0369a1', tool: '#475569', kept: '#7c3aed' },
   dark: { folder: '#4aa8e0', app: '#b8a2f2', deps: '#f0b45f', build: '#a9bddb', leftovers: '#e6cf5c', cache: '#5fd0aa', vm: '#f48fb8', archive: '#f59e6b', media: '#a5b4fc', file: '#9fb0c6', rest: '#34404f', unscanned: '#2b3542', staying: '#46536a', worktree: '#7dd3fc', tool: '#cbd5e1', kept: '#c4b5fd' },
 };
 
+/** @param {string} kind @param {boolean} dark @returns {string} */
 export function colorFor(kind, dark) {
   const p = PALETTE[dark ? 'dark' : 'light'];
   return p[kind] || p.file;
 }
 
-/** Text colour that stays readable on a given #rrggbb fill. */
+/** Text colour that stays readable on a given #rrggbb fill. @param {string} hex */
 function luminance(hex) {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
-/** WCAG contrast ratio of two #rrggbb colours. */
+/** WCAG contrast ratio of two #rrggbb colours. @param {string} a @param {string} b */
 export function contrast(a, b) {
   const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m);
   return (x + 0.05) / (y + 0.05);
 }
-/** Text colour that stays readable on a given #rrggbb fill: whichever ink contrasts more. */
+/** Text colour that stays readable on a given #rrggbb fill: whichever ink contrasts more. @param {string} hex */
 export function inkOn(hex) {
   return contrast(hex, '#10202b') >= contrast(hex, '#ffffff') ? '#10202b' : '#ffffff';
 }
-/** Mix two #rrggbb colours; t = 0 gives a, 1 gives b. */
+/** Mix two #rrggbb colours; t = 0 gives a, 1 gives b. @param {string} a @param {string} b @param {number} t */
 export function mix(a, b, t) {
+  /** @param {string} h @param {number} i */
   const ch = (h, i) => parseInt(h.slice(i, i + 2), 16);
   return '#' + [1, 3, 5].map(i => Math.round(ch(a, i) + (ch(b, i) - ch(a, i)) * t).toString(16).padStart(2, '0')).join('');
 }
@@ -844,8 +945,10 @@ export function mix(a, b, t) {
 /* -------------------------------------------------------------------- misc */
 
 /** Parse `mdls -raw -name kMDItemLastUsedDate a b c` output (NUL-separated) into ms or null per path. */
+/** @param {string} stdout @param {number} count @returns {Array<number | null>} */
 export function parseMdlsDates(stdout, count) {
   const parts = String(stdout).split('\0');
+  /** @type {Array<number | null>} */
   const out = [];
   for (let i = 0; i < count; i++) {
     const v = (parts[i] || '').trim();
@@ -858,7 +961,7 @@ export function parseMdlsDates(stdout, count) {
   return out;
 }
 
-/** "3 days ago" / "8 months ago" from a timestamp. */
+/** "3 days ago" / "8 months ago" from a timestamp. @param {number | null | undefined} ms @param {number} [now] */
 export function ago(ms, now = Date.now()) {
   if (!ms) return '';
   const d = Math.floor((now - ms) / DAY);

@@ -4,9 +4,19 @@
    Pure: no Obsidian, no Node, no DOM, so the tests import it directly.
    Display only: nothing here decides what is offered or moved. */
 
-import { canon } from './core.js';
+import { canon, isString } from './core.js';
 
-/** Is canonical path p the same as, or inside, canonical path root? */
+/**
+ * @typedef {import('./types.js').TreeNode} TreeNode
+ * @typedef {{ kind: string, name: string, size: number, path?: string | null }} DriveLeaf
+ * @typedef {{ kind: 'folder', name: string, size: number, found: number, children: DriveLeaf[] }} DriveFolder
+ * @typedef {{ kind: string, name: string, size: number, path?: string | null, children?: Array<DriveLeaf | DriveFolder> }} DriveBlock
+ * @typedef {{ total: number, used: number, free: number, scanned: number, notScanned: number, safe: number, review: number,
+ *   found: number, freeAfter: number, blocks: DriveBlock[] }} DriveMap
+ * @typedef {{ node: TreeNode, kind: 'safe' | 'review' }} Found
+ */
+
+/** Is canonical path p the same as, or inside, canonical path root? @param {string} p @param {string} root */
 function inside(p, root) {
   return p === root || p.startsWith(root.endsWith('/') ? root : root + '/');
 }
@@ -16,20 +26,21 @@ function inside(p, root) {
  * home folder and anything in it, plus /Applications on a Mac (diskInfo reads
  * "/" there, the home folder's drive on Windows, the home folder on Linux).
  * Anything else may be another disk, so the map would not be truthful.
+ * @param {string[] | null | undefined} roots @param {{ home: string, platform?: string }} opts
  */
 export function driveScope(roots, { home, platform = 'darwin' }) {
   if (!roots || !roots.length) return false;
   const h = canon(home, platform);
   if (!h) return false;
   const ok = [h];
-  if (platform === 'darwin') ok.push(canon('/Applications', platform));
+  if (platform === 'darwin') ok.push(...[canon('/Applications', platform)].filter(isString));
   return roots.every(r => {
     const p = canon(r, platform);
     return !!p && ok.some(o => inside(p, o));
   });
 }
 
-/** A share of a whole, for the summary line: "3.9%", "50%", "<0.1%". Empty when the whole is unknown. */
+/** A share of a whole, for the summary line: "3.9%", "50%", "<0.1%". Empty when the whole is unknown. @param {number} part @param {number} whole */
 export function shareText(part, whole) {
   if (!(whole > 0)) return '';
   const v = (part / whole) * 100;
@@ -38,20 +49,24 @@ export function shareText(part, whole) {
   return v < 10 ? `${v.toFixed(1)}%` : `${Math.round(v)}%`;
 }
 
+/** @param {Array<{ size: number }>} list */
 const sumSize = list => list.reduce((s, n) => s + n.size, 0);
 
-/** Found leaves for a list of found nodes: the biggest `inner`, then one "N more" tile per kind. */
+/** Found leaves for a list of found nodes: the biggest `inner`, then one "N more" tile per kind. @param {Found[]} list @param {number} inner @returns {DriveLeaf[]} */
 function foundLeaves(list, inner) {
-  const sorted = [...list].sort((a, b) => b.size - a.size);
+  // In the order found. (0.2.5 meant to sort these biggest-first, but its sort
+  // compared a field these entries lack, so it kept this order; kept as is so
+  // the map looks the same.)
+  const sorted = [...list];
   const out = sorted.slice(0, inner).map(f => ({ kind: f.kind, name: f.node.name, size: f.node.size, path: f.node.path || null }));
-  for (const kind of ['safe', 'review']) {
+  for (const kind of /** @type {const} */ (['safe', 'review'])) {
     const rest = sorted.slice(inner).filter(f => f.kind === kind);
     if (rest.length) out.push({ kind, name: `${rest.length} more`, size: sumSize(rest.map(f => f.node)), path: null });
   }
   return out;
 }
 
-/** A folder tile: its found items, then what is staying, so the parts fill it exactly. */
+/** A folder tile: its found items, then what is staying, so the parts fill it exactly. @param {string} name @param {number} size @param {Found[]} found @param {number} inner @returns {DriveFolder} */
 function folderTile(name, size, found, inner) {
   const children = foundLeaves(found, inner);
   const f = sumSize(children);
@@ -77,6 +92,9 @@ function folderTile(name, size, found, inner) {
  * found items and a Staying part inside), single found items ('safe' or
  * 'review') and single items that stay ('staying'). The blocks add up to the
  * drive total exactly.
+ * @param {{ disk: import('./types.js').DiskInfo | null, root: TreeNode | null, groups?: Array<{ safe?: boolean, items?: TreeNode[] }>,
+ *   roots?: string[], home?: string, platform?: string, top?: number, inner?: number }} opts
+ * @returns {DriveMap | null}
  */
 export function driveMap({ disk, root, groups = [], roots = [], home = '', platform = 'darwin', top = 12, inner = 8 }) {
   if (!disk || !root) return null;
@@ -91,33 +109,41 @@ export function driveMap({ disk, root, groups = [], roots = [], home = '', platf
   if (scanned > used) return null;
 
   // Every found item, by the top-level child of the block that holds it.
+  /** @type {Map<TreeNode, Found[]>} */
   const where = new Map(); // child node -> [{ node, kind }]
+  /** @type {Map<TreeNode, Found[]>} */
   const loose = new Map(); // block -> found items with no child to sit in
   let safe = 0, review = 0;
   for (const g of groups) {
     for (const node of g.items || []) {
+      /** @type {'safe' | 'review'} */
       const kind = g.safe ? 'safe' : 'review';
       if (kind === 'safe') safe += node.size; else review += node.size;
       // Climb to the block's direct child that holds the item (found items never nest: each is offered whole).
       let child = node;
       while (child.parent && !blocksIn.includes(child.parent)) child = child.parent;
       if (child.parent && blocksIn.includes(child.parent)) {
-        if (!where.has(child)) where.set(child, []);
-        where.get(child).push({ node, kind });
+        const list = where.get(child) || [];
+        list.push({ node, kind });
+        where.set(child, list);
       } else {
         // The scanned folder itself, or an item no longer in the tree: count it in the first block's Other.
         const b = blocksIn.includes(node) ? node : blocksIn[0];
         if (!b) continue;
-        if (!loose.has(b)) loose.set(b, []);
-        loose.get(b).push({ node, kind });
+        const list = loose.get(b) || [];
+        list.push({ node, kind });
+        loose.set(b, list);
       }
     }
   }
 
   const homeKey = canon(home, platform);
+  /** @type {DriveBlock[]} */
   const blocks = blocksIn.map(b => {
     const kids = (b.children || []).filter(c => c.size > 0).sort((x, y) => y.size - x.size);
+    /** @type {Array<DriveLeaf | DriveFolder>} */
     const children = [];
+    /** @param {TreeNode} c @returns {DriveLeaf | DriveFolder} */
     const tile = c => {
       const found = where.get(c) || [];
       if (found.length === 1 && found[0].node === c) return { kind: found[0].kind, name: c.name, size: c.size, path: c.path || null };
@@ -149,6 +175,7 @@ export function driveMap({ disk, root, groups = [], roots = [], home = '', platf
  * Places macOS hides from apps without Full Disk Access, or that are big and
  * easy to miss, inside home: [{ name, path }]. The view checks each one
  * (absent, seen or hidden) and blindSpot() names the hidden ones.
+ * @param {string} home @returns {Array<{ name: string, path: string }>}
  */
 export function fdaPlaces(home) {
   const AS = `${home}/Library/Application Support`;
@@ -170,6 +197,9 @@ export function fdaPlaces(home) {
  * it is at least 1 GB. fda: whether Obsidian has Full Disk Access (false,
  * true or null when unknown). places: fdaPlaces() rows with a state.
  * Returns { size, fda, hidden: [names], steps } or null.
+ * @param {{ disk: import('./types.js').DiskInfo | null, scanned: number, machine: boolean, fda: boolean | null,
+ *   places?: Array<{ name: string, state: string }> }} opts
+ * @returns {{ size: number, fda: boolean, hidden: string[], steps: string } | null}
  */
 export function blindSpot({ disk, scanned, machine, fda, places = [] }) {
   if (!machine || !disk || !(disk.used > 0) || !Number.isFinite(scanned)) return null;

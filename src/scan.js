@@ -8,9 +8,31 @@
 
 import { classify, COLLAPSED, MARKERS, pruneChildren, linkParents } from './core.js';
 
-/** Bytes actually used on disk (what `du` counts), falling back to the length. */
+/**
+ * @typedef {import('./types.js').TreeNode} TreeNode
+ * @typedef {import('fs').Stats} Stats
+ * @typedef {{ files: number, dirs: number, bytes: number, denied: string[], deniedCount: number, ms: number }} ScanStats
+ * @typedef {{ files: number, dirs: number, bytes: number, current: string | null, done?: boolean }} ScanProgress
+ * @typedef {{ fs: typeof import('fs'), path: typeof import('path'), signal?: AbortSignal, onProgress?: (p: ScanProgress) => void,
+ *   keep?: number, minSize?: number, workers?: number, batch?: number, skip?: Set<string>, measure?: (p: string) => Promise<number> }} ScanOptions
+ * A folder while it is being read: its own fields plus the walker's bookkeeping.
+ * @typedef {TreeNode & { children: TreeNode[], _kids: TreeNode[], _pending: number, _listed: boolean, _parent: WalkNode | null, path: string }} WalkNode
+ */
+
+/** Bytes actually used on disk (what `du` counts), falling back to the length. @param {Stats} st */
 function onDisk(st) {
   return typeof st.blocks === 'number' && st.blocks >= 0 ? st.blocks * 512 : st.size;
+}
+
+/**
+ * A finished folder without the walker's bookkeeping.
+ * @param {WalkNode} n @returns {TreeNode}
+ */
+function strip(n) {
+  /** @type {Partial<WalkNode>} */
+  const w = n;
+  delete w._kids; delete w._pending; delete w._listed; delete w._parent;
+  return n;
 }
 
 export class ScanAborted extends Error {
@@ -31,13 +53,18 @@ export class ScanAborted extends Error {
  *
  * opts: { fs, path, signal?, onProgress?, keep?, minSize?, workers?, batch?, skip?: Set<string>, measure?: (p) => Promise<number> }
  * Returns { tree, stats: { files, dirs, bytes, denied: string[], deniedCount, ms } }.
+ * @param {string} root @param {ScanOptions} opts
+ * @returns {Promise<{ tree: TreeNode, stats: ScanStats }>}
  */
 export function scan(root, opts) {
   const { fs, path, signal, onProgress, keep = 60, minSize = 1024 * 1024, workers = 12, batch = 64, skip = new Set(), measure } = opts;
   const t0 = Date.now();
+  /** @type {Set<string>} */
   const seen = new Set();
+  /** @type {ScanStats} */
   const stats = { files: 0, dirs: 0, bytes: 0, denied: [], deniedCount: 0, ms: 0 };
   let lastTick = 0;
+  /** @param {string} current */
   const tick = current => {
     if (!onProgress) return;
     const now = Date.now();
@@ -48,46 +75,53 @@ export function scan(root, opts) {
 
   return new Promise((resolve, reject) => {
     let failed = false;
-    const fail = e => { if (!failed) { failed = true; reject(e); } };
+    /** @param {unknown} e */
+    const fail = e => { if (!failed) { failed = true; reject(e instanceof Error ? e : new Error(String(e))); } };
     const aborted = () => signal && signal.aborted;
 
     // The root may be a link to a folder (picked on purpose): follow it. Nothing under it is followed.
     fs.promises.stat(root).then(rootStat => {
       const name0 = path.basename(root) || root;
       if (!rootStat.isDirectory()) {
+        /** @type {TreeNode} */
         const tree = { name: name0, path: root, isDir: false, kind: classify(name0, false), size: onDisk(rootStat), mtime: rootStat.mtimeMs, files: 1 };
         stats.ms = Date.now() - t0;
         return resolve({ tree: linkParents(tree), stats });
       }
       const dev = rootStat.dev;
+      /** @param {string} p @param {string} name @param {Stats} st @param {WalkNode | null} parent @returns {WalkNode} */
       const mk = (p, name, st, parent) => ({ name, path: p, isDir: true, kind: classify(name, true), size: onDisk(st), mtime: st.mtimeMs, files: 0, children: [], _kids: [], _pending: 0, _listed: false, _parent: parent });
       const top = mk(root, name0, rootStat, null);
       const stack = [top];
       let active = 0;
 
-      const finish = node => {
+      /** @param {WalkNode | null} start */
+      const finish = start => {
+        let node = start;
         while (node && node._listed && node._pending === 0) {
           for (const k of node._kids) {
             node.size += k.size;
-            node.files += k.files || 0;
+            node.files = (node.files || 0) + (k.files || 0);
             if (k.denied || k.hasDenied) node.hasDenied = true;
-            if (k.mtime > node.mtime) node.mtime = k.mtime; // newest change anywhere inside
+            if ((k.mtime || 0) > (node.mtime || 0)) node.mtime = k.mtime; // newest change anywhere inside
           }
           node.children = COLLAPSED.has(node.kind) ? [] : pruneChildren(node._kids, { keep, minSize });
           const parent = node._parent;
-          delete node._kids; delete node._pending; delete node._listed; delete node._parent;
+          /** @type {TreeNode} */
+          const done = strip(node);
           if (!parent) {
             stats.ms = Date.now() - t0;
             if (onProgress) onProgress({ files: stats.files, dirs: stats.dirs, bytes: stats.bytes, current: null, done: true });
-            resolve({ tree: linkParents(node), stats });
+            resolve({ tree: linkParents(done), stats });
             return;
           }
-          parent._kids.push(node);
+          parent._kids.push(done);
           parent._pending--;
           node = parent;
         }
       };
 
+      /** @param {WalkNode} node */
       const processDir = async node => {
         if (skip.has(node.path)) {
           node.skipped = true;
@@ -95,6 +129,7 @@ export function scan(root, opts) {
           node._listed = true;
           return;
         }
+        /** @type {import('fs').Dirent[]} */
         let ents;
         try {
           ents = await fs.promises.readdir(node.path, { withFileTypes: true });
@@ -130,6 +165,7 @@ export function scan(root, opts) {
             const size = onDisk(s);
             stats.files++;
             stats.bytes += size;
+            /** @type {TreeNode} */
             const kid = { name, path: cp, isDir: false, kind: classify(name, false), size, mtime: s.mtimeMs, files: 1 };
             if (s.size > size) kid.apparent = s.size; // sparse (Docker.raw): the length is more than the disk holds
             node._kids.push(kid);
@@ -143,6 +179,7 @@ export function scan(root, opts) {
         if (aborted()) return fail(new ScanAborted());
         while (active < workers && stack.length) {
           const node = stack.pop();
+          if (!node) break;
           active++;
           processDir(node).then(() => {
             active--;

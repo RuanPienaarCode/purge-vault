@@ -15,7 +15,8 @@ You need Node.js 20.19 or later.
 ```bash
 npm ci           # install the tools from package-lock.json
 npm test         # run the tests (node --test)
-npm run lint     # Obsidian's own review rules (eslint-plugin-obsidianmd)
+npm run lint     # Obsidian's own review rules (eslint-plugin-obsidianmd), then tsc on the JSDoc types
+npm run scan     # the community store's checks: type-aware lint on src/, and checks on main.js and styles.css
 npm run build    # src/ -> main.js and styles.css
 ```
 
@@ -26,4 +27,5 @@ All three checks must pass before a change is merged. Running the build twice gi
 - Every call to the operating system lives in `src/platform.js`.
 - Purge only ever moves things to the Trash or Recycle Bin. It never deletes outright.
 - No inline styles: dynamic values reach CSS as custom properties only.
+- The source stays JavaScript. Types are JSDoc comments; `npm run lint` checks them with `tsc`. No `any`, no `@ts-ignore`, no lint rule turned off.
 - A change in behaviour comes with a test.

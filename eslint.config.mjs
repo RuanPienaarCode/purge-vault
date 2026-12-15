@@ -10,7 +10,7 @@ export default defineConfig([
   {
     languageOptions: {
       globals: { ...globals.browser },
-      parserOptions: { projectService: { allowDefaultProject: ['eslint.config.mjs'] } },
+      parserOptions: { projectService: { allowDefaultProject: ['eslint.config.mjs', 'eslint.scan.config.mjs'] } },
     },
     rules: {
       // Off by default in the recommended set; reviewers ask for sentence case, so check it.

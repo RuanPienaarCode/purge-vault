@@ -56,7 +56,7 @@ The pictures use made-up sample data.
 
 ## Install
 
-Purge runs on Obsidian 1.7.2 or later, on macOS, Windows and Linux.
+Purge runs on Obsidian 1.8.7 or later (since Purge 0.3.1; 0.3.0 and earlier ran on 1.7.2), on macOS, Windows and Linux.
 
 1. In Obsidian, open **Settings → Community plugins** and turn off Restricted mode if it is on.
 2. Select **Browse**, search for **Purge**, then select **Install** and **Enable**.
@@ -101,23 +101,24 @@ As the [Obsidian developer policies](https://docs.obsidian.md/Community+director
 - **Restore.** Putting an item back moves it from the Trash to where it was, creating the folder it was in if that is gone, and removes the Trash's record of it. On Linux without `gio`, **Empty Trash…** deletes the files in your Trash folder itself.
 - **System programs.** Purge runs the system's own tools: on macOS `lsof`, `mdls`, `du`, `df`, `open` and Finder (through `osascript`); on Windows PowerShell (to use the Recycle Bin) and File Explorer; on Linux `du`, `df` and `gio` when present. To judge git worktrees it runs read-only `git` commands in them (`status`, `rev-parse`, `branch -r --contains`, `merge-base`, `cherry`), and `git worktree prune` after you move one to the Trash. On macOS it asks `docker system df`, `docker buildx ls` and `docker buildx du` (only for builders already running), `xcrun simctl list`/`runtime list` and `rustup toolchain list` for sizes, when they are installed, and runs `ps` to see which programs are running from where (command lines stay in memory, are only compared with the paths Purge lists, and are never saved or shown). Every command gets an argument list, never a shell, and a time limit; a missing tool just hides its rows.
 - **Other apps.** On macOS, **Allow Full Disk Access** opens the Privacy pane of System Settings. **Show** opens Finder, File Explorer or your file manager. **Copy** puts a command on the clipboard; Purge never runs it.
-- **Saved data.** The restore history (the original location, size and Trash location of each item Purge moved) is saved in the plugin's `data.json` inside your vault's config folder, so it syncs wherever your vault syncs. A random id for this computer is kept in Obsidian's local storage (through Obsidian's own local-storage call on 1.8.7 and later, the browser storage before that), which never syncs, so each computer lists and restores only what it moved itself.
+- **Saved data.** The restore history (the original location, size and Trash location of each item Purge moved) is saved in the plugin's `data.json` inside your vault's config folder, so it syncs wherever your vault syncs. A random id for this computer is kept with Obsidian's own local storage for this vault (`app.saveLocalStorage`), which never syncs, so each computer lists and restores only what it moved itself. Purge 0.3.0 and earlier kept that id in the browser storage; 0.3.1 reads it from there once, the first time it runs, so earlier history stays restorable, and never touches the browser storage again.
 - **No network.** Purge makes no network requests, collects no data, shows no ads and needs no account.
-- **No runtime dependencies.** Since 0.3.0 `main.js` is Purge's own code only: no third-party package is bundled. The screens are plain DOM and the maps are SVG drawn by Purge itself.
+- **No runtime dependencies.** Since 0.3.0 `main.js` is Purge's own code only: no third-party package is bundled. The screens are plain DOM and the maps are drawn by Purge itself on a canvas.
 
 ## Develop
 
 ```bash
 npm ci
 npm test            # node --test: safety rules for each platform, scanner, trash formats, treemap layout, screens
-npm run lint        # Obsidian's eslint-plugin-obsidianmd rules
+npm run lint        # Obsidian's eslint-plugin-obsidianmd rules, then tsc on the JSDoc types
+npm run scan        # the community store's own lint, type-aware, plus its checks on main.js and styles.css
 npm run build       # src/ -> main.js and styles.css (both are build output; edit src/ only)
 PURGE_VAULT_PATH=/path/to/vault ./scripts/deploy.sh
 ```
 
 The scanner (`src/scan.js`) walks a bounded worker stack and prunes each folder as it finishes, so a scan of millions of files keeps a flat memory footprint. Every call to the operating system lives in `src/platform.js`.
 
-There are no runtime dependencies: `package.json` lists build and test tools only. The screens (`src/ui/`) are plain JavaScript that builds DOM through a small helper (`src/ui/dom.js`); the maps are SVG, laid out by `src/treemap.js` and drawn by `src/treemap-chart.js`, which keep the look of the Apache ECharts treemap Purge used up to 0.2.5. See [CONTRIBUTING.md](CONTRIBUTING.md).
+There are no runtime dependencies: `package.json` lists build and test tools only. The screens (`src/ui/`) are plain JavaScript that builds DOM through a small helper (`src/ui/dom.js`); the maps are drawn on a canvas, laid out by `src/treemap.js` and painted by `src/treemap-chart.js`, which keep the look and motion of the Apache ECharts treemap Purge used up to 0.2.5, down to the hover fade. Under the system's reduced-motion setting the maps change without moving (0.2.5's charts ignored it). The source is plain JavaScript with JSDoc types, checked by `tsc` in `npm run lint`; `npm run scan` runs the community store's lint rules locally. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

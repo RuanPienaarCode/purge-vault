@@ -7,8 +7,11 @@
 /**
  * Resolves to [{ path, app }] or null when /proc can't be read at all (then
  * Purge moves nothing rather than guess).
+ * @param {{ fs: typeof import('fs'), path: typeof import('path'), root?: string }} opts
+ * @returns {Promise<import('./types.js').OpenFile[] | null>}
  */
 export async function procOpenFiles({ fs, path, root = '/proc' }) {
+  /** @type {string[]} */
   let pids;
   try {
     pids = (await fs.promises.readdir(root)).filter(n => /^\d+$/.test(n));
@@ -16,7 +19,9 @@ export async function procOpenFiles({ fs, path, root = '/proc' }) {
     return null;
   }
   if (!pids.length) return null;
+  /** @type {import('./types.js').OpenFile[]} */
   const out = [];
+  /** @param {string} p @param {string} app */
   const add = (p, app) => { if (typeof p === 'string' && p.startsWith('/')) out.push({ path: p.replace(/ \(deleted\)$/, ''), app }); };
   await Promise.all(pids.map(async pid => {
     const dir = path.join(root, pid);

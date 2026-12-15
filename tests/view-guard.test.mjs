@@ -69,8 +69,8 @@ test('nothing in src/ imports React or echarts', () => {
 // instances behind.
 test('the view mounts its screens and takes them away on close', () => {
   const src = fs.readFileSync(new URL('../src/view.js', import.meta.url), 'utf8');
-  const open = src.slice(src.indexOf('async onOpen()'), src.indexOf('async onClose()'));
-  const close = src.slice(src.indexOf('async onClose()'), src.indexOf('async refreshDisk()'));
+  const open = src.slice(src.indexOf('async onOpen()'), src.indexOf('  onClose() {'));
+  const close = src.slice(src.indexOf('  onClose() {'), src.indexOf('async refreshDisk()'));
   assert.match(open, /this\.mounted = true/);
   assert.match(open, /new ResizeObserver/);
   assert.match(close, /unmount\(this\.contentEl\)/);

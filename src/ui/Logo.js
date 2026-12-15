@@ -22,6 +22,7 @@ const TUFTS = [
   { x: 0, dx: 0, dy: 41 },
 ];
 
+/** @param {{ dx: number, dy: number }} t */
 function tuft({ dx, dy }) {
   return `M-3.4 -3 L3.4 -3 L${dx + 5} ${dy - 3} Q${dx} ${dy + 3} ${dx - 5} ${dy - 3} Z`;
 }
@@ -31,6 +32,7 @@ function tuft({ dx, dy }) {
  * launch: play the entrance (splash).
  * Decorative: the word "Purge" always sits beside it. (An aria-label here
  * would also trip Obsidian's tooltip code, which expects HTML elements.)
+ * @param {{ size?: string, launch?: boolean }} props
  */
 export function Logo({ size = 'md', launch = false }) {
   const small = size === 'sm';

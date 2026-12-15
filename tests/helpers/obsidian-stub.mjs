@@ -21,3 +21,4 @@ export class Setting {
     cb(c); return this;
   }
 }
+export class FileSystemAdapter { constructor(base = '') { this.base = base; } getBasePath() { return this.base; } }

@@ -8,6 +8,8 @@
  *   Path=/home/me/Dev/app/node_modules     (percent-encoded)
  *   DeletionDate=2026-12-03T10:11:12        (local time, no zone)
  * Returns { path, deletedAt } or null when it is not one.
+ * @param {string} text
+ * @returns {{ path: string, deletedAt: number | null } | null}
  */
 export function parseTrashInfo(text) {
   const lines = String(text).split(/\r?\n/).map(l => l.trim());
@@ -32,6 +34,8 @@ export const FILETIME_EPOCH_MS = 11644473600000n; // 1601-01-01 to 1970-01-01
  *   version 1 (Vista–8.1): u64 version, u64 size, u64 FILETIME, 520 bytes path (UTF-16LE, NUL-padded)
  *   version 2 (Windows 10+): u64 version, u64 size, u64 FILETIME, u32 length in chars, UTF-16LE path
  * Takes a Uint8Array (a Node Buffer is one). Returns { path, size, deletedAt } or null.
+ * @param {Uint8Array | null | undefined} bytes
+ * @returns {{ path: string, size: number, deletedAt: number } | null}
  */
 export function parseRecycleInfo(bytes) {
   if (!bytes || bytes.byteLength < 24) return null;
@@ -58,8 +62,13 @@ export function parseRecycleInfo(bytes) {
  * Of several trash records, the newest one for `path` written at or after
  * `since` (a minute's slack for clock rounding). same(a, b) compares paths the
  * platform's way. records: [{ path, deletedAt, ...anything }].
+ * @template {{ path: string, deletedAt: number | null }} R
+ * @param {Array<R | null>} records @param {string} path @param {number} since
+ * @param {(a: string, b: string) => boolean} [same]
+ * @returns {R | null}
  */
 export function pickRecord(records, path, since, same = (a, b) => a === b) {
+  /** @type {R | null} */
   let best = null;
   for (const r of records) {
     if (!r || !same(r.path, path)) continue;
@@ -74,6 +83,7 @@ export function pickRecord(records, path, since, same = (a, b) => a === b) {
  * desktop names it after the item, adding a number when the name is taken
  * (before or after the extension), so it starts with the name's stem.
  * Lets Purge read a handful of records instead of the whole Trash.
+ * @param {string} file @param {string} base
  */
 export function maybeTrashInfoFor(file, base) {
   const stem = base.replace(/(.)\.[^.]*$/, '$1');
@@ -84,9 +94,11 @@ export function maybeTrashInfoFor(file, base) {
  * Could this Recycle Bin entry be the "$I" record for an item named `base`?
  * Windows names it $I plus six random characters plus the item's own
  * extension, so only records with the same extension need reading.
+ * @param {string} file @param {string} base
  */
 export function maybeRecycleInfoFor(file, base) {
   if (!file.startsWith('$I')) return false;
+  /** @param {string} n */
   const ext = n => { const i = n.lastIndexOf('.'); return i > 0 ? n.slice(i).toLowerCase() : ''; };
   return ext(file) === ext(base);
 }

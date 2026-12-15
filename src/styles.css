@@ -523,13 +523,12 @@
 .purge-blind-do { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 12px; font-size: 14px; }
 .purge-blind-do p { flex: 1 1 260px; margin: 0; color: var(--p-text); }
 
-/* 0.3.0: the treemaps are SVG (src/treemap-chart.js), drawn as the echarts
-   canvas was: labels in sans-serif, a pointer cursor on tiles, and the same
-   tooltip (follows the pointer, kept inside the chart). */
+/* 0.3.0: the treemaps are drawn by src/treemap-chart.js on a canvas, as the
+   echarts canvas was: the same size, a pointer cursor over a tile, and the
+   same tooltip (follows the pointer, kept inside the chart). */
 .purge-chart { position: relative; user-select: none; -webkit-tap-highlight-color: transparent; }
-.purge-tm { display: block; width: 100%; height: 100%; overflow: hidden; }
-.purge-tm .purge-tm-node { cursor: pointer; }
-.purge-tm text { pointer-events: none; user-select: none; white-space: pre; }
+.purge-tm { position: absolute; left: 0; top: 0; width: var(--purge-tm-w, 100%); height: var(--purge-tm-h, 100%); user-select: none; -webkit-tap-highlight-color: transparent; }
+.purge-tm.is-hover { cursor: pointer; }
 .purge-tip {
   position: absolute; top: 0; left: 0; z-index: 9999999; display: block; pointer-events: none; will-change: transform;
   padding: 10px; border: 1px solid var(--p-line); border-radius: 4px; background: var(--p-surface); color: var(--p-text);
@@ -538,4 +537,5 @@
   transition: opacity .2s cubic-bezier(.23, 1, .32, 1), visibility .2s cubic-bezier(.23, 1, .32, 1), transform .4s cubic-bezier(.23, 1, .32, 1);
 }
 .purge-tip.is-hidden { opacity: 0; visibility: hidden; }
+.purge-tip.is-new { transition: none; }
 .purge-tip-muted { opacity: .7; }

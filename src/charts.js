@@ -10,8 +10,20 @@
 
 import { formatBytes as fmt, colorFor, inkOn, mix } from './core.js';
 
+/**
+ * @typedef {import('./treemap-chart.js').ChartOption} ChartOption
+ * @typedef {import('./treemap-chart.js').TreeItem} TreeItem
+ * @typedef {import('./treemap-chart.js').TipFormatter} TipFormatter
+ * @typedef {import('./treemap-chart.js').LabelOption} LabelOption
+ * @typedef {import('./types.js').TreeNode} TreeNode
+ * @typedef {{ surface: string, text: string, muted: string, line: string }} Theme
+ * @typedef {{ has: (path: string) => boolean, size: number }} Picked
+ */
+
+/** @param {unknown} text */
 const bold = text => ({ text: String(text), bold: true });
 
+/** @param {Theme} t @param {TipFormatter} formatter */
 function tooltip(t, formatter) {
   return { backgroundColor: t.surface, borderColor: t.line, textStyle: { color: t.text, fontSize: 13 }, confine: true, formatter };
 }
@@ -20,7 +32,7 @@ function tooltip(t, formatter) {
  * "What was found": every suggested item, grouped by category.
  * groups: [{ key, title, color, items: [{ name, size, path }] }]
  */
-/** A CSS colour as #rrggbb: themes hand over hex or rgb()/rgba(). null when it can't tell. */
+/** A CSS colour as #rrggbb: themes hand over hex or rgb()/rgba(). null when it can't tell. @param {string | null | undefined} c */
 export function toHex(c) {
   const v = String(c || '').trim();
   if (/^#[0-9a-f]{6}$/i.test(v)) return v.toLowerCase();
@@ -33,8 +45,13 @@ export function toHex(c) {
 
 /** Tiles under this share of the chart get no label: it could only show "Mo… 3.…". */
 export const LABEL_MIN_SHARE = 0.015;
+/** @type {LabelOption} */
 const noLabel = { show: false };
 
+/**
+ * @param {Array<{ key: string, title: string, color: string, items: Array<{ name: string, size: number, path?: string | null }> }>} groups
+ * @param {Picked} selected @param {Theme} t @returns {ChartOption}
+ */
 export function foundOption(groups, selected, t) {
   const any = selected.size > 0;
   const surface = toHex(t.surface);
@@ -42,7 +59,8 @@ export function foundOption(groups, selected, t) {
   return {
     tooltip: tooltip(t, p => {
       if (!p.data || !p.data.path) return null;
-      return [[String(p.data.category)], [bold(p.name)], [`${fmt(p.value)}${selected.has(p.data.path) ? ' · selected' : ''}`]];
+      const path = p.data.path;
+      return [[String(p.data.category)], [bold(p.name)], [`${fmt(p.value)}${selected.has(path) ? ' · selected' : ''}`]];
     }),
     series: [{
       id: 'found', type: 'treemap', roam: false, nodeClick: false, breadcrumb: { show: false },
@@ -58,15 +76,17 @@ export function foundOption(groups, selected, t) {
         itemStyle: { color: g.color },
         children: g.items.map(item => {
           // Unselected tiles fade toward the card colour; their labels keep full contrast on the faded fill.
-          const on = !any || selected.has(item.path);
+          const on = !any || (item.path != null && selected.has(item.path));
           const base = toHex(g.color) || g.color;
           const fill = on ? base : surface && /^#/.test(base) ? mix(base, surface, 0.65) : base;
           const small = item.size / total < LABEL_MIN_SHARE;
-          return {
-            name: item.name, value: item.size, path: item.path, category: g.title,
+          /** @type {TreeItem} */
+          const tile = {
+            name: item.name, value: item.size, path: item.path ?? undefined, category: g.title,
             itemStyle: { color: fill, opacity: on || fill !== base ? 1 : 0.3 },
             label: small ? noLabel : { color: inkOn(fill) },
           };
+          return tile;
         }),
       })),
     }],
@@ -77,12 +97,17 @@ export function foundOption(groups, selected, t) {
  * The disk map: the shown folder's children, each folder showing its own
  * biggest children inside it. `register(node)` returns an id the click
  * handler can map back to the node.
+ * @param {TreeNode} node
+ * @param {{ dark: boolean, selected: Picked, register: (n: TreeNode) => string, top?: number, inner?: number }} opts
+ * @returns {TreeItem[]}
  */
 export function mapData(node, { dark, selected, register, top = 60, inner = 24 }) {
   const kids = (node.children || []).filter(c => c.size > 0).slice(0, top);
   const whole = kids.reduce((s, c) => s + c.size, 0) || 1;
+  /** @param {TreeNode} c @param {number} depth @param {number} share @returns {TreeItem} */
   const leaf = (c, depth, share) => {
     const color = colorFor(c.kind, dark);
+    /** @type {TreeItem & { itemStyle: import('./treemap-chart.js').ItemStyle }} */
     const d = {
       id: register(c), name: c.name, value: c.size,
       itemStyle: { color }, label: share < LABEL_MIN_SHARE ? { ...noLabel } : { color: inkOn(color) },
@@ -94,11 +119,12 @@ export function mapData(node, { dark, selected, register, top = 60, inner = 24 }
     if (depth === 0 && c.isDir && c.children && c.children.length) {
       const inside = c.children.filter(k => k.size > 0).slice(0, inner);
       const shown = inside.reduce((s, k) => s + k.size, 0);
-      d.children = inside.map(k => leaf(k, 1, share * (k.size / c.size)));
+      const children = inside.map(k => leaf(k, 1, share * (k.size / c.size)));
+      d.children = children;
       if (c.size - shown > c.size * 0.01) {
         const rest = colorFor('rest', dark);
         const small = share * ((c.size - shown) / c.size) < LABEL_MIN_SHARE;
-        d.children.push({ id: `${d.id}~rest`, name: 'Other', value: c.size - shown, itemStyle: { color: rest }, label: small ? { ...noLabel } : { color: inkOn(rest) } });
+        children.push({ id: `${d.id}~rest`, name: 'Other', value: c.size - shown, itemStyle: { color: rest }, label: small ? { ...noLabel } : { color: inkOn(rest) } });
       }
     }
     return d;
@@ -106,9 +132,11 @@ export function mapData(node, { dark, selected, register, top = 60, inner = 24 }
   return kids.map(c => leaf(c, 0, c.size / whole));
 }
 
+/** @param {TreeItem[]} data @param {Theme} t @returns {ChartOption} */
 export function mapOption(data, t) {
   return {
     tooltip: tooltip(t, p => {
+      /** @type {TreeItem} */
       const d = p.data || {};
       return [[bold(p.name)], [fmt(p.value)], ...(d.where ? [[{ text: String(d.where), muted: true }]] : [])];
     }),
@@ -132,22 +160,30 @@ export function mapOption(data, t) {
  * click does anything, so it can never change what is selected or moved.
  * colors: { safe, review, staying, unscanned }; labels.unscanned names the
  * block the scan did not open.
+ * @param {import('./drive.js').DriveMap} map @param {Theme} t
+ * @param {{ colors: Record<string, string>, labels?: { unscanned?: string }, hatch?: string }} opts
+ * @returns {ChartOption}
  */
 export function driveOption(map, t, { colors, labels = {}, hatch = 'rgba(16,32,43,.12)' }) {
   const total = map.total || 1;
+  /** @param {string} color @param {number} size @returns {LabelOption} */
   const label = (color, size) => (size / total < LABEL_MIN_SHARE ? { ...noLabel } : { color: inkOn(toHex(color) || '#ffffff') });
+  /** @param {import('./drive.js').DriveLeaf} c @returns {TreeItem} */
   const leaf = c => {
     const color = colors[c.kind] || colors.staying;
+    /** @type {TreeItem} */
     const d = { name: c.name, value: c.size, itemStyle: { color }, label: label(color, c.size) };
     if (c.kind === 'safe' || c.kind === 'review') d.label = c.size / total < LABEL_MIN_SHARE ? { ...noLabel } : { ...d.label, fontWeight: 600 };
     if (c.size / total < LABEL_MIN_SHARE) d.upperLabel = { ...noLabel };
     return d;
   };
-  const folder = f => (f.children
+  /** @param {import('./drive.js').DriveLeaf | import('./drive.js').DriveFolder} f @returns {TreeItem} */
+  const folder = f => ('children' in f
     ? { name: f.name, value: f.size, itemStyle: { color: colors.staying, borderColor: colors.staying }, upperLabel: f.size / total < LABEL_MIN_SHARE ? { ...noLabel } : { color: inkOn(toHex(colors.staying) || '#ffffff') }, label: label(colors.staying, f.size), children: f.children.map(leaf) }
     : leaf(f));
+  /** @type {TreeItem[]} */
   const data = map.blocks.map(b => {
-    if (b.kind === 'scanned') return { name: b.name, value: b.size, itemStyle: { color: t.line, borderColor: t.line }, children: b.children.map(folder) };
+    if (b.kind === 'scanned') return { name: b.name, value: b.size, itemStyle: { color: t.line, borderColor: t.line }, children: (b.children || []).map(folder) };
     if (b.kind === 'unscanned') {
       return {
         name: labels.unscanned || b.name, value: b.size, label: { color: t.muted },
@@ -156,8 +192,9 @@ export function driveOption(map, t, { colors, labels = {}, hatch = 'rgba(16,32,4
     }
     return { name: b.name, value: b.size, label: { color: t.muted }, itemStyle: { color: t.surface, borderColor: t.line, borderWidth: 2, borderType: 'dashed' } };
   });
+  // No top-level animation: false here: echarts' treemap never read it (the series decides), so
+  // the 0.2.5 drive map moved on updates and lifted on hover like the others, and still does.
   return {
-    animation: false,
     tooltip: tooltip(t, p => (p.data && p.data.value != null ? [[bold(p.name)], [fmt(p.value)]] : null)),
     series: [{
       id: 'drive', type: 'treemap', roam: false, nodeClick: false, breadcrumb: { show: false },

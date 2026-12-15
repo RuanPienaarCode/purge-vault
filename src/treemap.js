@@ -8,7 +8,31 @@
 
 export const GOLDEN = 0.5 * (1 + Math.sqrt(5));
 
-/** How far a row is from the target shape: lower is squarer. */
+/**
+ * @typedef {{ x: number, y: number, width: number, height: number }} Box
+ * @typedef {{ value?: number | null }} Sized
+ * @typedef {{ id?: string | number | null, name?: string | null, value?: number | null }} TreeLike
+ * @typedef {{ borderWidth: number, gapWidth: number, upperHeight: number }} Level
+ */
+/**
+ * @template N
+ * @typedef {{ node: N, depth: number, key: string, parentKey: string | null, x: number, y: number, rx: number, ry: number,
+ *   width: number, height: number, isParent: boolean, upper: number, border: number }} Tile
+ */
+/**
+ * @template T
+ * @typedef {{ item: T, index: number, x: number, y: number, width: number, height: number }} Placed
+ */
+/**
+ * @template T
+ * @typedef {{ item: T, index: number, value: number, area: number, box: Placed<T> }} Entry
+ */
+/**
+ * @template T
+ * @typedef {Entry<T>[] & { area: number }} Row
+ */
+
+/** How far a row is from the target shape: lower is squarer. @template T @param {Row<T>} row @param {number} fixed @param {number} ratio */
 function worst(row, fixed, ratio) {
   let max = 0, min = Infinity;
   for (const r of row) {
@@ -22,10 +46,16 @@ function worst(row, fixed, ratio) {
   return sq ? Math.max((f * max) / sq, sq / (f * min)) : Infinity;
 }
 
-/** Lay one finished row along the rect's shorter side and take it off the rect. */
+/**
+ * Lay one finished row along the rect's shorter side and take it off the rect.
+ * @template T @param {Row<T>} row @param {number} fixed @param {Box} rect @param {number} halfGap @param {boolean} flush
+ */
 function place(row, fixed, rect, halfGap, flush) {
   const along = fixed === rect.width ? 0 : 1; // 0: the row runs along x
-  const XY = ['x', 'y'], WH = ['width', 'height'];
+  /** @type {['x', 'y']} */
+  const XY = ['x', 'y'];
+  /** @type {['width', 'height']} */
+  const WH = ['width', 'height'];
   const a = XY[along], b = XY[1 - along], aw = WH[along], bw = WH[1 - along];
   let last = rect[a];
   let other = fixed ? row.area / fixed : 0;
@@ -52,11 +82,15 @@ function place(row, fixed, rect, halfGap, flush) {
  * Returns [{ item, index, x, y, width, height }] in layout order: value
  * descending, equal values with the later item first. Items of value 0, or
  * smaller than visibleMin px², are left out and the rest fill the rect.
+ * @template {Sized} T
+ * @param {T[]} items @param {Box} rect @param {{ ratio?: number, halfGap?: number, visibleMin?: number }} [opts]
+ * @returns {Placed<T>[]}
  */
 export function squarify(items, rect, { ratio = GOLDEN, halfGap = 0, visibleMin = 10 } = {}) {
   const width = Math.max(rect.width, 0), height = Math.max(rect.height, 0);
   const total = width * height;
-  let list = items.map((item, index) => ({ item, index, value: Math.max(Number(item.value) || 0, 0) }));
+  /** @type {Entry<T>[]} */
+  let list = items.map((item, index) => ({ item, index, value: Math.max(Number(item.value) || 0, 0), area: 0, box: { item, index, x: 0, y: 0, width: 0, height: 0 } }));
   list.sort((p, q) => q.value - p.value || q.index - p.index);
   let sum = list.reduce((s, r) => s + r.value, 0);
   if (!sum) return [];
@@ -71,14 +105,15 @@ export function squarify(items, rect, { ratio = GOLDEN, halfGap = 0, visibleMin 
   const free = { x: rect.x, y: rect.y, width, height };
   let fixed = Math.min(width, height);
   let best = Infinity;
-  const row = [];
-  row.area = 0;
+  /** @type {Row<T>} */
+  const row = Object.assign([], { area: 0 });
   for (let i = 0; i < list.length;) {
     row.push(list[i]);
     row.area += list[i].area;
     const score = worst(row, fixed, ratio);
     if (score <= best) { i++; best = score; continue; }
-    row.area -= row.pop().area;
+    const last = row.pop();
+    if (last) row.area -= last.area;
     place(row, fixed, free, halfGap, false);
     fixed = Math.min(free.width, free.height);
     row.length = 0; row.area = 0;
@@ -95,10 +130,17 @@ export function squarify(items, rect, { ratio = GOLDEN, halfGap = 0, visibleMin 
  * may override per node. A node with no value counts as the sum of its
  * children. A parent's children sit inside its border, below
  * its header band. Keys (id, else name, made unique) let a redraw match tiles.
+ * @template {TreeLike & { children?: N[] }} N
+ * @param {{ children?: N[] }} root @param {Box} rect
+ * @param {{ levels?: Partial<Level>[], style?: ((node: N | { children?: N[] }, depth: number) => Partial<Level>) | null, ratio?: number, visibleMin?: number, leafDepth?: number | null }} [opts]
+ * @returns {Tile<N>[]}
  */
 export function layoutTree(root, rect, { levels = [], style = null, ratio = GOLDEN, visibleMin = 10, leafDepth = null } = {}) {
+  /** @type {Tile<N>[]} */
   const out = [];
+  /** @type {Map<string, number>} */
   const seen = new Map();
+  /** @param {N} node */
   const idOf = node => {
     const base = node.id != null ? String(node.id) : String(node.name ?? '');
     const n = seen.get(base) || 0;
@@ -106,26 +148,33 @@ export function layoutTree(root, rect, { levels = [], style = null, ratio = GOLD
     return n ? `${base}__${n}` : base;
   };
   // A node without a value is the sum of its children, as in the old chart.
+  /** @param {N} n @returns {number} */
   const valueOf = n => (n.value != null ? n.value : (n.children || []).reduce((s, c) => s + valueOf(c), 0));
+  /** @type {Map<N, string>} */
   const ids = new Map();
   // Ids in tree order, as the old chart numbered repeated names.
+  /** @param {{ children?: N[] }} n */
   const number = n => { for (const c of n.children || []) { ids.set(c, idOf(c)); number(c); } };
   number(root);
-  const styleOf = (node, depth) => {
-    const s = { borderWidth: 0, gapWidth: 0, upperHeight: 0, ...(levels[depth] || {}), ...((style && style(node, depth)) || {}) };
-    return s;
-  };
-  const visit = (node, depth, box, key) => {
+  /** @param {N | { children?: N[] }} node @param {number} depth @returns {Level} */
+  const styleOf = (node, depth) => ({ borderWidth: 0, gapWidth: 0, upperHeight: 0, ...(levels[depth] || {}), ...((style && style(node, depth)) || {}) });
+  // Positions are worked out relative to the parent and added up from the
+  // root, in the same order the old chart did, so every float matches.
+  /**
+   * @param {N[] | undefined} children @param {N | { children?: N[] }} node the node they belong to (the root itself at depth 0)
+   * @param {number} depth @param {Box} box @param {string | null} key
+   */
+  const visit = (children, node, depth, box, key) => {
     const s = styleOf(node, depth);
     const halfGap = s.gapWidth / 2;
     const upper = Math.max(s.borderWidth, s.upperHeight);
     const off = s.borderWidth - halfGap;
     const offUp = upper - halfGap;
     const inner = {
-      x: box.x + off, y: box.y + offUp,
+      x: off, y: offUp,
       width: Math.max(box.width - 2 * off, 0), height: Math.max(box.height - off - offUp, 0),
     };
-    const kids = leafDepth != null && leafDepth <= depth ? [] : node.children || [];
+    const kids = leafDepth != null && leafDepth <= depth ? [] : children || [];
     const boxes = kids.length ? squarify(kids.map(k => ({ value: valueOf(k), node: k })), inner, { ratio, halfGap, visibleMin }) : [];
     if (depth > 0) {
       const tile = out[out.length - 1];
@@ -135,11 +184,13 @@ export function layoutTree(root, rect, { levels = [], style = null, ratio = GOLD
     }
     for (const b of boxes) {
       const kid = b.item.node;
-      const k = key ? `${key}/${ids.get(kid)}` : ids.get(kid);
-      out.push({ node: kid, depth: depth + 1, key: k, parentKey: key, x: b.x, y: b.y, width: b.width, height: b.height, isParent: false, upper: 0, border: 0 });
-      visit(kid, depth + 1, b, k);
+      const id = ids.get(kid) ?? '';
+      const k = key ? `${key}/${id}` : id;
+      const x = box.x + b.x, y = box.y + b.y;
+      out.push({ node: kid, depth: depth + 1, key: k, parentKey: key, x, y, rx: b.x, ry: b.y, width: b.width, height: b.height, isParent: false, upper: 0, border: 0 });
+      visit(kid.children, kid, depth + 1, { x, y, width: b.width, height: b.height }, k);
     }
   };
-  visit(root, 0, { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, null);
+  visit(root.children, root, 0, { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, null);
   return out;
 }

@@ -9,20 +9,28 @@ import { Onboard, onboardState } from './Onboard.js';
 import { Scanning, scanState } from './Scanning.js';
 import { Results } from './Results.js';
 
-/** Pane width, not window width: Obsidian panes are often narrow on a wide screen. */
+/** Pane width, not window width: Obsidian panes are often narrow on a wide screen. @param {number} w */
 export function widthClass(w) {
   if (w > 0 && w < 430) return 'is-narrow is-tight';
   if (w > 0 && w < 560) return 'is-narrow';
   return '';
 }
 
-/** A screen's own state, fresh each time it appears (what React kept in component state). */
-export function screenState(screen) {
-  if (screen === 'onboard') return onboardState();
-  if (screen === 'scan') return scanState();
-  return {};
+/**
+ * A screen's own state, fresh each time it appears (what React kept in component state).
+ * One object for every screen; each reads only its own fields.
+ * @returns {ScreenState}
+ */
+export function screenState() {
+  return { ...onboardState(), ...scanState(), count: null };
 }
 
+/**
+ * @typedef {import('./Onboard.js').OnboardState & import('./Scanning.js').ScanState & { count?: import('./parts.js').CountUp | null }} AllState
+ * @typedef {AllState} ScreenState
+ */
+
+/** @param {{ view: import('../view.js').PurgeView, screen: string, size: string, state: ScreenState }} props */
 export function App({ view, screen, size, state }) {
   return h('div', { class: `purge-app purge-on-${screen} ${size}` },
     screen === 'splash' && Splash({ view }),

@@ -10,6 +10,16 @@ import { Sky } from './parts.js';
 
 const BARS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
+/** Each scanning screen's clock. @type {WeakMap<Element, number>} */
+const clocks = new WeakMap();
+
+/**
+ * @typedef {{ now: number, said: string, ticks: number }} ScanState
+ * @typedef {{ scanning: { label: string, started: number } | null, progress: { files: number, bytes: number, current: string | null } | null,
+ *   render(): void, stopScan(): void }} ScanView
+ */
+
+/** @param {number} secs */
 function elapsed(secs) {
   if (secs < 60) return `${secs} s`;
   return `${Math.floor(secs / 60)} min ${secs % 60} s`;
@@ -19,6 +29,7 @@ function elapsed(secs) {
  * `state` is this screen's own: { now, said, ticks }, fresh each time it
  * appears. A clock ticks every 500 ms while it shows; screen readers hear
  * the count every 10 s, not every tick.
+ * @param {{ view: ScanView, state: ScanState }} props
  */
 export function Scanning({ view, state }) {
   const s = view.scanning;
@@ -28,8 +39,10 @@ export function Scanning({ view, state }) {
     if (++state.ticks % 20 === 0) state.said = `${(view.progress?.files || 0).toLocaleString('en-US')} files counted so far.`;
     view.render();
   };
-  const start = el => { el.__timer = window.setInterval(tick, 500); };
-  const stop = el => window.clearInterval(el.__timer);
+  /** @param {Element} el */
+  const start = el => { clocks.set(el, window.setInterval(tick, 500)); };
+  /** @param {Element} el */
+  const stop = el => window.clearInterval(clocks.get(el));
   const secs = Math.max(0, Math.floor((state.now - (s?.started || state.now)) / 1000));
 
   return h('section', { class: 'purge-screen purge-scan purge-panel', 'aria-labelledby': 'purge-t-scan', $mount: start, $unmount: stop },
@@ -49,4 +62,5 @@ export function Scanning({ view, state }) {
       h('button', { type: 'button', class: 'purge-btn purge-btn-glass', onClick: () => view.stopScan() }, 'Stop')));
 }
 
+/** @returns {ScanState} */
 export function scanState() { return { now: Date.now(), said: 'Scan started.', ticks: 0 }; }
