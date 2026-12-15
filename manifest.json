@@ -1,7 +1,7 @@
 {
   "id": "purge",
   "name": "Purge",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "minAppVersion": "1.8.7",
   "description": "Map what fills your computer's disk, see what is safe to clear, and move the items you pick to the Trash or Recycle Bin.",
   "author": "Ruan Pienaar",

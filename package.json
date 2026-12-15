@@ -1,6 +1,6 @@
 {
   "name": "purge-vault",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Purge: map what fills your disk and move what you pick to the Trash or Recycle Bin (macOS, Windows, Linux).",
   "private": true,
   "license": "MIT",

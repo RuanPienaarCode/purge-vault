@@ -242,7 +242,7 @@ test('the hover colour fades in over 300 ms, cubic out, from the first frame aft
   } finally { mock.timers.reset(); }
 });
 
-test('the hover colour is immediate when the series turns animation off, or under reduced motion', () => {
+test('the hover colour is immediate when the series turns animation off', () => {
   const quiet = o => ({ ...o, series: o.series.map(x => ({ ...x, animation: false })) });
   const d = chartIn();
   d.chart.setOption(quiet(foundOption(groups, new Set(), t)));
@@ -251,16 +251,6 @@ test('the hover colour is immediate when the series turns animation off, or unde
   assert.equal(d.chart.displayList().find(i => i.t === 'rect' && i.z2 === 240).fill, lift('#be185d'), 'series animation: false: lifted at once');
   assert.equal(pendingFrames(), 0);
   d.chart.dispose();
-  setReducedMotion(true);
-  try {
-    const f = chartIn();
-    f.chart.setOption(foundOption(groups, new Set(), t));
-    hoverOver(f.host, f.chart, 'claudevm');
-    flushFrames(0);
-    assert.equal(f.chart.displayList().find(i => i.t === 'rect' && i.z2 === 240).fill, lift('#be185d'), 'reduced motion: lifted at once');
-    assert.equal(pendingFrames(), 0);
-    f.chart.dispose();
-  } finally { setReducedMotion(false); }
 });
 
 test('a redraw while the hover colour fades: lifted from the new colour at once, and the fade heads there (zrender\'s changeFinalValue)', () => {
@@ -325,7 +315,7 @@ test('animation: a new update stops the running morph where it stands', () => {
   } finally { mock.timers.reset(); }
 });
 
-test('animation: the series decides, on unless it says otherwise, as echarts\' treemap did: a top-level animation: false changes nothing; reduced motion turns it off', () => {
+test('animation: the series decides, on unless it says otherwise, as echarts\' treemap did: a top-level animation: false changes nothing', () => {
   const colors = { safe: '#0e7a5f', review: '#0077c0', staying: '#c9d3df', unscanned: '#b3bfcd' };
   const map = n => ({ total: 100, blocks: [{ kind: 'unscanned', name: 'Not scanned', size: n }, { kind: 'free', name: 'Free', size: 100 - n }] });
   const d = chartIn().chart;
@@ -338,13 +328,42 @@ test('animation: the series decides, on unless it says otherwise, as echarts\' t
   s.setOption(quiet(driveOption(map(30), t, { colors })));
   s.setOption(quiet(driveOption(map(60), t, { colors })));
   assert.equal(pendingFrames(), 0, 'series animation: false: straight to the end');
-  setReducedMotion(true);
-  try {
-    const f = chartIn().chart;
-    f.setOption(foundOption(groups, new Set(), t));
-    f.setOption(foundOption([groups[0]], new Set(), t));
-    assert.equal(pendingFrames(), 0, 'reduced motion: straight to the end');
-  } finally { setReducedMotion(false); }
+  s.dispose();
+});
+
+test('under reduced motion the found, disk and drive maps morph and fade on hover frame for frame as with normal motion, as 0.2.5 did (echarts never read it)', () => {
+  const colors = { safe: '#0e7a5f', review: '#0077c0', staying: '#c9d3df', unscanned: '#b3bfcd' };
+  const drive = n => ({ total: 100, blocks: [{ kind: 'unscanned', name: 'Not scanned', size: n }, { kind: 'free', name: 'Free', size: 100 - n }] });
+  const disk = n => mapOption([{ id: 'n0', name: 'A', value: n, itemStyle: { color: '#0077c0' } }, { id: 'n1', name: 'B', value: 10, itemStyle: { color: '#be185d' } }], t);
+  const maps = {
+    found: [foundOption(groups, new Set(), t), foundOption([{ ...groups[0], items: [groups[0].items[0]] }, groups[1]], new Set(), t)],
+    disk: [disk(30), disk(5)],
+    drive: [driveOption(drive(30), t, { colors }), driveOption(drive(60), t, { colors })],
+  };
+  const film = (rm, [first, next]) => {
+    setReducedMotion(rm);
+    mock.timers.enable({ apis: ['Date'], now: 800_000 });
+    try {
+      const { host, chart } = chartIn();
+      chart.setOption(first);
+      chart.setOption(next);
+      const frames = [JSON.stringify(chart.displayList())];
+      const tick = () => { mock.timers.tick(16); flushFrames(0); frames.push(JSON.stringify(chart.displayList())); };
+      for (let i = 0; i < 20; i++) tick();
+      const tile = chart.scene.tiles.filter(x => !x.isParent).sort((a, b) => b.width * b.height - a.width * a.height)[0];
+      const parent = chart.scene.tiles.find(x => x.key === tile.parentKey);
+      host.querySelector('canvas').dispatchEvent(pointer('mousemove', (parent ? parent.rx : 0) + tile.rx + 5, (parent ? parent.ry : 0) + tile.ry + 5));
+      for (let i = 0; i < 80; i++) tick();
+      chart.dispose();
+      return frames;
+    } finally { mock.timers.reset(); setReducedMotion(false); }
+  };
+  for (const [name, options] of Object.entries(maps)) {
+    const still = film(false, options), reduced = film(true, options);
+    assert.ok(new Set(still.slice(0, 21)).size > 2, `${name}: the update morphs over frames`);
+    assert.ok(new Set(still.slice(21, 30)).size > 2, `${name}: the hover colour fades over frames`);
+    assert.deepEqual(reduced, still, `${name}: reduced motion moves the same, frame for frame`);
+  }
 });
 
 test('tiles that go stay painted while they shrink and fade, then are gone', () => {

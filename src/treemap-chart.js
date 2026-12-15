@@ -12,14 +12,14 @@
      (900 ms unless set) with quintic in-out, as echarts' TreemapView did:
      matched tiles move and resize, new ones grow from their parent's old
      corner and fade in, old ones shrink and fade out; the clock starts at
-     the update. Not on the first draw, a resize, with the series'
-     animation: false, or under prefers-reduced-motion. As in echarts'
-     treemap, the series decides (on unless it says otherwise): a top-level
-     animation: false did nothing to it, so the 0.2.5 drive map moved too;
+     the update. Not on the first draw, a resize, or with the series'
+     animation: false. As in echarts' treemap, the series decides (on
+     unless it says otherwise): a top-level animation: false did nothing to
+     it, so the 0.2.5 drive map moved too. Like 0.2.5's echarts, the maps
+     move the same under prefers-reduced-motion (Ruan's call for 0.3.2);
    - hover lifts the tile (colour x1.1, z2 + 10) on the next frame, the
      colour fading over 300 ms with cubic out as zrender's state transition
-     did (at once when the series' animation is off or under
-     prefers-reduced-motion), and the
+     did (at once when the series' animation is off), and the
      tooltip follows the pointer and stays inside the chart.
    The API is the slice of echarts' the view used: setOption, resize,
    on/off('click'), dispose, isDisposed.
@@ -405,7 +405,7 @@ export class TreemapChart {
     this.disposed = false;
     /** hover flags changed: apply states on the next frame (echarts' markStatusToUpdate) */
     this.statesDirty = false;
-    /** hover colour transitions (echarts' stateTransition): off with animation: false or reduced motion */
+    /** hover colour transitions (echarts' stateTransition): off with the series' animation: false */
     this.stateAnim = false;
     /** @type {Rect | null} zrender's _hovered: the rect under the pointer at the last move, kept when it leaves */
     this.hovered = null;
@@ -475,11 +475,10 @@ export class TreemapChart {
     const w = this.host.clientWidth | 0, h = this.host.clientHeight | 0;
     if (!w || !h) return;
     const scene = this.scene = buildScene(option, w, h);
-    const reduce = this.win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const duration = option.series[0].animationDurationUpdate ?? 900;
     const isInit = this.store.size === 0;
-    const animating = animate && !isInit && !reduce && duration > 0 && scene.tiles.length <= 2000;
-    this.stateAnim = option.series[0]?.animation !== false && !reduce && scene.tiles.length <= 2000;
+    const animating = animate && !isInit && duration > 0 && scene.tiles.length <= 2000;
+    this.stateAnim = option.series[0]?.animation !== false && scene.tiles.length <= 2000;
     if (this.width !== w || this.height !== h) this.size(w, h);
 
     // echarts' render: every element leaves its states first, at once; they come back after.

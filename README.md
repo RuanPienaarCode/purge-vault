@@ -118,7 +118,7 @@ PURGE_VAULT_PATH=/path/to/vault ./scripts/deploy.sh
 
 The scanner (`src/scan.js`) walks a bounded worker stack and prunes each folder as it finishes, so a scan of millions of files keeps a flat memory footprint. Every call to the operating system lives in `src/platform.js`.
 
-There are no runtime dependencies: `package.json` lists build and test tools only. The screens (`src/ui/`) are plain JavaScript that builds DOM through a small helper (`src/ui/dom.js`); the maps are drawn on a canvas, laid out by `src/treemap.js` and painted by `src/treemap-chart.js`, which keep the look and motion of the Apache ECharts treemap Purge used up to 0.2.5, down to the hover fade. Under the system's reduced-motion setting the maps change without moving (0.2.5's charts ignored it). The source is plain JavaScript with JSDoc types, checked by `tsc` in `npm run lint`; `npm run scan` runs the community store's lint rules locally. See [CONTRIBUTING.md](CONTRIBUTING.md).
+There are no runtime dependencies: `package.json` lists build and test tools only. The screens (`src/ui/`) are plain JavaScript that builds DOM through a small helper (`src/ui/dom.js`); the maps are drawn on a canvas, laid out by `src/treemap.js` and painted by `src/treemap-chart.js`, which keep the look and motion of the Apache ECharts treemap Purge used up to 0.2.5, down to the hover fade. They move the same under the system's reduced-motion setting, as 0.2.5's did; the rest of the screens hold still under it. The source is plain JavaScript with JSDoc types, checked by `tsc` in `npm run lint`; `npm run scan` runs the community store's lint rules locally. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

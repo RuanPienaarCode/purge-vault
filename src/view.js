@@ -604,7 +604,7 @@ export class PurgeView extends ItemView {
     this.skipped = Object.values(this.hosts).some(h => h.isConnected && h.clientWidth === 0);
     /** @param {ChartKey} k */
     const live = k => this.hosts[k].isConnected && this.hosts[k].clientWidth > 0;
-    // Reduced motion: the charts check it themselves (the 0.2.5 top-level animation: false never reached echarts' treemap).
+    // The maps move as 0.2.5's did, reduced motion or not (its top-level animation: false never reached echarts' treemap).
     if (live('found')) {
       const groups = this.groups().filter(g => g.items.length && !g.info).map(g => ({ ...g, items: g.items.filter(isTreeNode) }));
       const c = this.chart('found', p => {
